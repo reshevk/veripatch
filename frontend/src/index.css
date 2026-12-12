@@ -1,3 +1,122 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --ember-primary: #C2410C;
+  --ember-primary-hover: #9A3412;
+  --ember-accent: #F59E0B;
+  --ember-neutral: #78716C;
+  --ember-bg: #FAFAF9;
+  --ember-surface: #F5F5F4;
+  --ember-surface-raised: #E7E5E4;
+  --ember-text-primary: #1C1917;
+  --ember-text-secondary: #57534E;
+  --ember-border: #D6D3D1;
+  --ember-success: #16A34A;
+  --ember-warning: #D97706;
+  --ember-error: #DC2626;
+}
+
+.dark {
+  --ember-primary: #C2410C;
+  --ember-primary-hover: #9A3412;
+  --ember-accent: #F59E0B;
+  --ember-neutral: #A8A29E;
+  --ember-bg: #171412;
+  --ember-surface: #211D1A;
+  --ember-surface-raised: #2C2723;
+  --ember-text-primary: #F5F5F4;
+  --ember-text-secondary: #D6D3D1;
+  --ember-border: #3A332E;
+  --ember-success: #16A34A;
+  --ember-warning: #D97706;
+  --ember-error: #DC2626;
+}
+
+@layer base {
+  body {
+    font-family: "Source Sans 3", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-weight: 400;
+    background-color: var(--ember-bg);
+    color: var(--ember-text-primary);
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: "Playfair Display", Georgia, serif;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  code, pre, .font-code {
+    font-family: "Fira Code", ui-monospace, SFMono-Regular, monospace;
+    font-variant-ligatures: contextual;
+  }
+}
+
+.ember-card {
+  background-color: var(--ember-surface);
+  border: 1px solid var(--ember-border);
+  border-radius: 12px;
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.ember-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 16px rgba(28, 25, 23, 0.06);
+}
+
+.ember-btn-primary {
+  background-color: var(--ember-primary);
+  color: #FAFAF9;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+}
+
+.ember-btn-primary:hover:not(:disabled) {
+  background-color: var(--ember-primary-hover);
+  box-shadow: 0 4px 12px rgba(194, 65, 12, 0.25);
+}
+
+.ember-btn-secondary {
+  background-color: transparent;
+  color: var(--ember-text-primary);
+  border: 1px solid var(--ember-border);
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.ember-btn-secondary:hover:not(:disabled) {
+  background-color: var(--ember-surface-raised);
+}
+
+.ember-input {
+  background-color: var(--ember-surface);
+  border: 1px solid var(--ember-border);
+  border-radius: 8px;
+  color: var(--ember-text-primary);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ember-input:focus {
+  outline: none;
+  border-color: var(--ember-primary);
+  box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.12);
+}
+
+/* Warm stone scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--ember-border);
+  border-radius: 9999px;
+}

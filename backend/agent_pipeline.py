@@ -1,3 +1,4 @@
+import ast
 import os
 import json
 import time
@@ -104,10 +105,20 @@ class VeriPatchOrchestrator:
     async def run(self, req: PatchRequest) -> AsyncGenerator[PipelineEvent, None]:
         work_dir = tempfile.mkdtemp(prefix="veripatch_")
         try:
-            # 1. Clone Repository
+            # 1. Clone Repository (and emit structured intent for UI)
             yield PipelineEvent(
                 stage="CLONING",
                 message=f"Cloning {req.repo_url} ({req.base_branch})...",
+                meta={
+                    "intent": {
+                        "repo_url": req.repo_url,
+                        "base_branch": req.base_branch,
+                        "bug_report": req.bug_report,
+                        "test_command": req.test_command,
+                        "auto_create_pr": req.auto_create_pr,
+                        "model": self.model,
+                    }
+                },
             )
             repo = Repo.clone_from(
                 req.repo_url, work_dir, branch=req.base_branch, depth=1
@@ -128,50 +139,125 @@ class VeriPatchOrchestrator:
                 stage="INDEXING_AST",
                 message=f"Indexed {len(symbols)} AST symbols across repository.",
                 log_output=symbol_map,
+                meta={
+                    "symbols": [s.model_dump() for s in symbols[:120]],
+                    "symbol_count": len(symbols),
+                },
             )
 
-            # 3. Generate Reproduction Test
-            yield PipelineEvent(
-                stage="GENERATING_REPRO_TEST",
-                message="Synthesizing failing reproduction test...",
-            )
+            # 3 & 4. Generate Reproduction Test + Verify FAIL Loop (Prevents pytest.raises false positives)
             candidate_paths = list(dict.fromkeys(s.file_path for s in symbols[:20]))
             preview_files = indexer.read_files(candidate_paths[:5])
-            preview_blob = "\n\n".join(f"=== {k} ===\n{v}" for k, v in preview_files.items())
-            repro_prompt = (
-                f"Bug report:\n{req.bug_report}\n\n"
-                f"Repository AST symbol index:\n{symbol_map}\n\n"
-                f"Source files:\n{preview_blob}\n\n"
-                "Identify the relevant source files in `target_files` and write a clean, runnable pytest file "
-                "using top-level module imports (e.g., `from calculator import ...`) that reproduces this bug "
-                "and FAILS on the current buggy code."
-            )
-            repro_plan = self._generate_structured(
-                repro_prompt, ReproTestPlan, temperature=0.2
+            preview_blob = "\n\n".join(
+                f"=== {k} ===\n{v}" for k, v in preview_files.items()
             )
 
-            test_path = Path(work_dir) / repro_plan.test_file_path
-            test_path.parent.mkdir(parents=True, exist_ok=True)
-            test_path.write_text(repro_plan.test_code, encoding="utf-8")
+            repro_plan = None
+            fail_code = 0
+            fail_logs = ""
+            sandbox_mode = "Local Venv Sandbox"
+            repro_feedback = ""
 
-            # 4. Verify FAIL in Sandbox
-            yield PipelineEvent(
-                stage="VERIFYING_FAIL",
-                message=f"Running `{req.test_command}` in isolated sandbox to confirm bug reproduction...",
-            )
-            fail_code, fail_logs = self.sandbox.run_tests(work_dir, req.test_command)
-            if fail_code in (2, 4, 5, 126, 127):
+            for repro_round in range(1, 3):
                 yield PipelineEvent(
-                    stage="FAILED",
-                    message=f"Test runner command not found (exit code {fail_code}).",
-                    log_output=fail_logs,
+                    stage="GENERATING_REPRO_TEST",
+                    message=(
+                        "Synthesizing failing reproduction test..."
+                        if repro_round == 1
+                        else "Refining reproduction test so it asserts expected post-fix behavior..."
+                    ),
                 )
-                return
-            if fail_code == 0:
+
+                repro_prompt = (
+                    f"Bug report:\n{req.bug_report}\n\n"
+                    f"Repository AST symbol index:\n{symbol_map}\n\n"
+                    f"Source files:\n{preview_blob}\n\n"
+                    "CRITICAL RULES:\n"
+                    "1. Assert the EXPECTED CORRECT post-fix behavior (e.g., `assert calculate_discount(0, 10) == 0.0` and `assert calculate_discount(100, 20) == 80.0`).\n"
+                    "2. DO NOT use `pytest.raises(...)` to expect the bug's crash—the test MUST FAIL on the current buggy code and PASS once fixed.\n"
+                    "3. Use clean top-level imports (e.g., `from calculator import ...`).\n"
+                    f"{repro_feedback}"
+                )
+
+                last_syntax_err = ""
+                candidate_plan = None
+                for _ in range(3):
+                    attempt_prompt = repro_prompt
+                    if last_syntax_err:
+                        attempt_prompt += (
+                            f"\nYour previous test_code had a Python SyntaxError: {last_syntax_err}. "
+                            "Write valid Python syntax."
+                        )
+                    cand = self._generate_structured(
+                        attempt_prompt, ReproTestPlan, temperature=0.0
+                    )
+                    try:
+                        ast.parse(cand.test_code)
+                        candidate_plan = cand
+                        break
+                    except SyntaxError as syn_err:
+                        last_syntax_err = f"{syn_err.msg} at line {syn_err.lineno}: {syn_err.text}"
+
+                if candidate_plan is None:
+                    yield PipelineEvent(
+                        stage="FAILED",
+                        message=f"Generated reproduction test had invalid Python syntax: {last_syntax_err}",
+                    )
+                    return
+
+                repro_plan = candidate_plan
+                test_path = Path(work_dir) / repro_plan.test_file_path
+                test_path.parent.mkdir(parents=True, exist_ok=True)
+                test_path.write_text(repro_plan.test_code, encoding="utf-8")
+
+                yield PipelineEvent(
+                    stage="GENERATING_REPRO_TEST",
+                    message=f"Generated {repro_plan.test_file_path} targeting {', '.join(repro_plan.target_files)}",
+                    meta={
+                        "repro_test": {
+                            "file_path": repro_plan.test_file_path,
+                            "code": repro_plan.test_code,
+                            "reasoning": repro_plan.reasoning,
+                            "target_files": repro_plan.target_files,
+                        }
+                    },
+                )
+
+                yield PipelineEvent(
+                    stage="VERIFYING_FAIL",
+                    message=f"Running `{req.test_command}` in isolated sandbox to confirm bug reproduction...",
+                )
+                fail_code, fail_logs = self.sandbox.run_tests(work_dir, req.test_command)
+                sandbox_mode = (
+                    "Local Venv Sandbox"
+                    if fail_logs.startswith("[Local Venv Sandbox]")
+                    else "Docker Container"
+                )
+
+                if fail_code in (2, 4, 5, 126, 127):
+                    yield PipelineEvent(
+                        stage="FAILED",
+                        message=f"Test runner setup/collection error (exit code {fail_code}).",
+                        log_output=fail_logs,
+                        meta={"sandbox_mode": sandbox_mode},
+                    )
+                    return
+
+                if fail_code != 0:
+                    break
+
+                repro_feedback = (
+                    f"\nPREVIOUS ATTEMPT PASSED UNEXPECTEDLY ON BUGGY CODE:\n{repro_plan.test_code}\n"
+                    "Remove any `pytest.raises(...)` or assertions matching the buggy output. "
+                    "Assert the desired fixed output so pytest FAILS on the unmodified repository."
+                )
+
+            if fail_code == 0 or repro_plan is None:
                 yield PipelineEvent(
                     stage="FAILED",
                     message="Reproduction test passed unexpectedly before patching; aborting to avoid false positive.",
                     log_output=fail_logs,
+                    meta={"sandbox_mode": sandbox_mode},
                 )
                 return
 
@@ -179,6 +265,7 @@ class VeriPatchOrchestrator:
                 stage="VERIFYING_FAIL",
                 message=f"Bug reproduced (exit code {fail_code}). Entering self-healing patch loop...",
                 log_output=fail_logs,
+                meta={"sandbox_mode": sandbox_mode, "fail_exit_code": fail_code},
             )
 
             # 5 & 6. Multi-File Patch + Self-Correction Retry Loop (Max 3 Attempts)
@@ -188,11 +275,14 @@ class VeriPatchOrchestrator:
             unified_diff = ""
             pass_logs = ""
             verified = False
+            final_attempt = 1
 
             for attempt in range(1, 4):
+                final_attempt = attempt
                 yield PipelineEvent(
                     stage="GENERATING_FIX",
                     message=f"Attempt {attempt}/3: Synthesizing multi-file patch from AST context + sandbox trace...",
+                    meta={"attempt": attempt, "max_attempts": 3},
                 )
                 files_blob = "\n\n".join(
                     f"=== FILE: {k} ===\n{v}" for k, v in original_files.items()
@@ -209,6 +299,7 @@ class VeriPatchOrchestrator:
                 )
 
                 diff_chunks = []
+                file_pairs = []
                 for fp in fix_plan.patches:
                     target_abs = Path(work_dir) / fp.target_file
                     orig_text = original_files.get(
@@ -220,6 +311,13 @@ class VeriPatchOrchestrator:
                     target_abs.parent.mkdir(parents=True, exist_ok=True)
                     target_abs.write_text(fp.updated_file_content, encoding="utf-8")
 
+                    file_pairs.append(
+                        {
+                            "file_path": fp.target_file,
+                            "before": orig_text,
+                            "after": fp.updated_file_content,
+                        }
+                    )
                     diff_chunks.append(
                         "".join(
                             difflib.unified_diff(
@@ -237,6 +335,12 @@ class VeriPatchOrchestrator:
                     stage="VERIFYING_PASS",
                     message=f"Attempt {attempt}/3: Running `{req.test_command}` in sandbox to verify FAIL -> PASS...",
                     diff=unified_diff,
+                    meta={
+                        "attempt": attempt,
+                        "max_attempts": 3,
+                        "file_pairs": file_pairs,
+                        "commit_message": fix_plan.commit_message,
+                    },
                 )
                 pass_code, pass_logs = self.sandbox.run_tests(
                     work_dir, req.test_command
@@ -251,6 +355,7 @@ class VeriPatchOrchestrator:
                     message=f"Attempt {attempt}/3 failed (exit code {pass_code}). Feeding traceback back to LLM...",
                     log_output=pass_logs,
                     diff=unified_diff,
+                    meta={"attempt": attempt, "max_attempts": 3},
                 )
 
             if not verified or fix_plan is None:
@@ -277,6 +382,12 @@ class VeriPatchOrchestrator:
                 log_output=pass_logs,
                 diff=unified_diff,
                 pr_url=pr_url,
+                meta={
+                    "attempt": final_attempt,
+                    "max_attempts": 3,
+                    "sandbox_mode": sandbox_mode,
+                    "commit_message": fix_plan.commit_message,
+                },
             )
         except Exception as exc:
             yield PipelineEvent(

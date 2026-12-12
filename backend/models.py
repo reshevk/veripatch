@@ -68,3 +68,4 @@ class PipelineEvent(BaseModel):
     log_output: Optional[str] = None
     diff: Optional[str] = None
     pr_url: Optional[str] = None
+    meta: Optional[dict] = None
