@@ -111,7 +111,14 @@ class VeriPatchOrchestrator:
             f"Spoken brief:\n{raw_speech}"
         )
         parsed = self._generate_structured(prompt, ParsedVoiceIntent, temperature=0.0)
-        return PatchRequest(**parsed.model_dump())
+        data = parsed.model_dump()
+        if not (data.get("repo_url") or "").strip():
+            data["repo_url"] = (default_repo or "").strip() or "https://github.com/reshevk/veripatch-demo-bug"
+        if not (data.get("base_branch") or "").strip():
+            data["base_branch"] = "main"
+        if not (data.get("test_command") or "").strip():
+            data["test_command"] = "pytest"
+        return PatchRequest(**data)
 
     async def run(self, req: PatchRequest) -> AsyncGenerator[PipelineEvent, None]:
         work_dir = tempfile.mkdtemp(prefix="veripatch_")
