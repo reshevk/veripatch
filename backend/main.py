@@ -37,9 +37,9 @@ async def stream_patch_pipeline(req: PatchRequest):
 @app.post("/api/voice/stream")
 async def stream_voice_pipeline(req: VoiceBriefRequest):
     async def event_generator():
-        yield f"data: {json.dumps(PipelineEvent(stage='PARSING_VOICE', message='Parsing Wispr Flow dictation into structured intent...').model_dump())}\n\n"
+        yield f"data: {json.dumps(PipelineEvent(stage='PARSING_VOICE', message='Parsing issue brief into structured intent...').model_dump())}\n\n"
         try:
-            patch_req = orchestrator.parse_wispr_dictation(
+            patch_req = orchestrator.parse_issue_brief(
                 req.raw_transcript, req.default_repo_url
             )
         except Exception as exc:

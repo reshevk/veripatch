@@ -100,7 +100,7 @@ class VeriPatchOrchestrator:
                 raise
         raise last_err
 
-    def parse_wispr_dictation(
+    def parse_issue_brief(
         self, raw_speech: str, default_repo: str = ""
     ) -> PatchRequest:
         prompt = (

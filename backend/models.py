@@ -11,7 +11,7 @@ class PatchRequest(BaseModel):
 
 
 class VoiceBriefRequest(BaseModel):
-    raw_transcript: str = Field(..., description="Raw spoken brief injected by Wispr Flow")
+    raw_transcript: str = Field(..., description="Raw issue brief submitted by user")
     default_repo_url: str = Field(default="", description="Fallback repo URL if not spoken")
 
 
