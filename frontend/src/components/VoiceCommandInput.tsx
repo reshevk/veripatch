@@ -13,6 +13,22 @@ const PRESETS = [
     text: "In repo github.com/reshevk/veripatch-demo-bug, calculate_discount throws ZeroDivisionError when price is zero and computes the discount ratio backward. Write a pytest test and verify the fix.",
   },
   {
+    id: "auto-audit", label: "Autonomous Bug Hunt",
+    text: "Scan repo github.com/reshevk/veripatch-demo-bug, automatically find a bug, write a failing pytest test, and verify the patch."
+  },
+  {
+    id: "cart-coupon", label: "Cart Coupon Bug",
+    text: "In repo github.com/reshevk/veripatch-demo-bug, apply_coupon in cart.py adds the percentage discount instead of subtracting it and allows negative totals on FLAT50. Write a pytest test and verify the fix."
+  },
+  {
+    id: "split-bill", label: "Split Bill Zero Crash",
+    text: "In repo github.com/reshevk/veripatch-demo-bug, split_bill in orders.py crashes with ZeroDivisionError when people is zero or negative instead of raising ValueError, and does not round to 2 decimals. Write a pytest test and verify the fix."
+  },
+  {
+    id: "username-null", label: "Username Null Crash",
+    text: "In repo github.com/reshevk/veripatch-demo-bug, format_username in users.py crashes with AttributeError when first_name or last_name is None and leaves leading or trailing spaces. Write a pytest test and verify the fix."
+  },
+  {
     id: "auth",
     label: "JWT Expiry TypeError",
     text: "In repo github.com/reshevk/auth-utils, verify_jwt_expiry crashes with TypeError when exp claim is passed as an ISO string instead of an int timestamp. Reproduce and patch it.",

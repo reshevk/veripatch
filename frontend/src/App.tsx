@@ -63,7 +63,7 @@ interface PipelineEvent {
   meta?: Record<string, any>;
 }
 
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = (import.meta.env.VITE_API_URL as string) || (window.location.port === "5173" ? "http://127.0.0.1:8000" : "");
 
 const PIPELINE_STEPS = [
   { id: "PARSING_VOICE", label: "Voice Intent" },
@@ -411,7 +411,7 @@ export default function App() {
                   className="text-[11px] font-semibold uppercase tracking-wide"
                   style={{ color: "var(--ember-neutral)" }}
                 >
-                  Scaler × Wispr Flow Finale
+                  DETERMINISTIC PATCH VERIFICATION ENGINE
                 </span>
                 {attemptInfo && (
                   <span

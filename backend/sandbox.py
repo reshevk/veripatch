@@ -1,9 +1,22 @@
 import os
+import re
+import shutil
 import sys
 import subprocess
 import docker
 from pathlib import Path
 from typing import Tuple
+
+IMPORT_TO_PIP = {
+    "PIL": "pillow",
+    "cv2": "opencv-python",
+    "yaml": "pyyaml",
+    "dotenv": "python-dotenv",
+    "bs4": "beautifulsoup4",
+    "jwt": "PyJWT",
+    "sklearn": "scikit-learn",
+    "genai": "google-genai",
+}
 
 
 class DockerSandbox:
@@ -42,27 +55,60 @@ class DockerSandbox:
     def run_tests(
         self, repo_dir: str, test_command: str, timeout_sec: int = 60
     ) -> Tuple[int, str]:
-        try:
-            client = self._get_client()
-            self.ensure_image()
-        except Exception:
-            # Local virtualenv subprocess fallback with PYTHONPATH=. so repo imports resolve
-            env = os.environ.copy()
-            env["PYTHONPATH"] = str(Path(repo_dir).resolve())
-            cmd = test_command
-            if cmd.strip() == "pytest" or cmd.strip().startswith("pytest "):
-                cmd = cmd.replace("pytest", f'"{sys.executable}" -m pytest', 1)
+        cmd_stripped = test_command.strip()
+        first_bin = cmd_stripped.split()[0] if cmd_stripped else ""
+
+        if first_bin in ("node", "go", "cargo", "rustc", "g++", "clang++", "gcc", "javac", "java", "sh"):
+            if first_bin != "sh" and shutil.which(first_bin) is None:
+                return 2, f"[Local Multi-Lang Sandbox]\nToolchain `{first_bin}` is not installed on this machine."
             try:
                 proc = subprocess.run(
-                    cmd,
+                    cmd_stripped,
                     shell=True,
                     cwd=repo_dir,
-                    env=env,
+                    env=os.environ.copy(),
                     capture_output=True,
                     text=True,
                     timeout=timeout_sec,
                 )
                 output = (proc.stdout + "\n" + proc.stderr)[-4000:]
+                return proc.returncode, f"[Local Multi-Lang Sandbox]\n{output}"
+            except Exception as lang_err:
+                return 1, f"Execution error: {lang_err}"
+
+        try:
+            client = self._get_client()
+            self.ensure_image()
+        except Exception:
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(Path(repo_dir).resolve())
+            cmd = cmd_stripped
+            if cmd == "pytest" or cmd.startswith("pytest "):
+                cmd = cmd.replace("pytest", f'"{sys.executable}" -m pytest', 1)
+
+            try:
+                output = ""
+                for _ in range(4):
+                    proc = subprocess.run(
+                        cmd,
+                        shell=True,
+                        cwd=repo_dir,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout_sec,
+                    )
+                    output = (proc.stdout + "\n" + proc.stderr)[-4000:]
+                    missing = re.findall(r"No module named ['\"]([A-Za-z0-9_\-]+)['\"]", output)
+                    if proc.returncode in (2, 4) and missing:
+                        pkgs = [IMPORT_TO_PIP.get(m, m) for m in dict.fromkeys(missing)]
+                        subprocess.run(
+                            [sys.executable, "-m", "pip", "install", "-q", *pkgs],
+                            check=False,
+                            timeout=120,
+                        )
+                        continue
+                    return proc.returncode, f"[Local Venv Sandbox]\n{output}"
                 return proc.returncode, f"[Local Venv Sandbox]\n{output}"
             except Exception as sub_err:
                 return 1, f"Execution error: {sub_err}"

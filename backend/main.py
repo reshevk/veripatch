@@ -50,3 +50,10 @@ async def stream_voice_pipeline(req: VoiceBriefRequest):
             yield f"data: {json.dumps(event.model_dump())}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+from pathlib import Path as _Path
+from fastapi.staticfiles import StaticFiles as _StaticFiles
+
+_dist_dir = (_Path(__file__).resolve().parent.parent / "frontend" / "dist")
+if _dist_dir.exists():
+    app.mount("/", _StaticFiles(directory=str(_dist_dir), html=True), name="frontend")

@@ -130,6 +130,16 @@ class VeriPatchOrchestrator:
                 message="Parsing Python AST with tree-sitter...",
             )
             indexer = ASTIndexer(work_dir)
+            repo_lang = indexer.detect_language()
+            if req.test_command.strip() == "pytest":
+                lang_cmds = {
+                    "javascript": "node --test test_bug_fix.mjs",
+                    "go": "go test -v ./...",
+                    "rust": "cargo test",
+                    "cpp": "g++ -std=c++17 -I. test_bug_fix.cpp -o /tmp/vp_cpp_test && /tmp/vp_cpp_test",
+                    "java": "javac $(find . -name '*.java') && java BugFixTest",
+                }
+                req.test_command = lang_cmds.get(repo_lang, "pytest")
             symbols = indexer.index_repository()
             symbol_map = "\n".join(
                 f"- {s.file_path}:{s.start_line}-{s.end_line} | {s.kind} `{s.name}` ({s.signature})"
@@ -152,6 +162,33 @@ class VeriPatchOrchestrator:
                 f"=== {k} ===\n{v}" for k, v in preview_files.items()
             )
 
+            if "AUTO_DISCOVER" in (req.bug_report or "") or "no bug report" in (req.bug_report or "").lower() or len((req.bug_report or "").strip()) < 15:
+                if preview_blob.strip():
+                    discovered = self._generate_structured(
+                        "Inspect these source files from the repository and identify ONE real, reproducible bug present in the code "
+                        "(such as division by zero, null/undefined dereference, reversed discount/math logic, negative total, or missing edge-case check). "
+                        "Populate bug_report with a concrete 2-sentence engineering bug description naming the exact file, function name, bug-triggering input, and expected post-fix output.\n\n"
+                        + preview_blob,
+                        type(req),
+                        temperature=0.0,
+                    )
+                    if discovered.bug_report and "AUTO_DISCOVER" not in discovered.bug_report:
+                        req.bug_report = discovered.bug_report
+                        yield PipelineEvent(
+                            stage="INDEXING_AST",
+                            message=f"Autonomously discovered defect: {req.bug_report}",
+                            meta={
+                                "intent": {
+                                    "repo_url": req.repo_url,
+                                    "base_branch": req.base_branch,
+                                    "bug_report": req.bug_report,
+                                    "test_command": req.test_command,
+                                    "auto_create_pr": req.auto_create_pr,
+                                    "model": self.model,
+                                }
+                            },
+                        )
+
             repro_plan = None
             fail_code = 0
             fail_logs = ""
@@ -168,16 +205,68 @@ class VeriPatchOrchestrator:
                     ),
                 )
 
-                repro_prompt = (
-                    f"Bug report:\n{req.bug_report}\n\n"
-                    f"Repository AST symbol index:\n{symbol_map}\n\n"
-                    f"Source files:\n{preview_blob}\n\n"
-                    "CRITICAL RULES:\n"
-                    "1. Assert the EXPECTED CORRECT post-fix behavior (e.g., `assert calculate_discount(0, 10) == 0.0` and `assert calculate_discount(100, 20) == 80.0`).\n"
-                    "2. DO NOT use `pytest.raises(...)` to expect the bug's crash—the test MUST FAIL on the current buggy code and PASS once fixed.\n"
-                    "3. Use clean top-level imports (e.g., `from calculator import ...`).\n"
-                    f"{repro_feedback}"
-                )
+                if repo_lang == "go":
+                    repro_prompt = (
+                        f"Bug report:\n{req.bug_report}\n\n"
+                        f"Repository AST symbol index:\n{symbol_map}\n\n"
+                        f"Source files:\n{preview_blob}\n\n"
+                        "CRITICAL RULES (Go `go test`):\n"
+                        "1. Set test_file_path to 'bug_fix_test.go' in the same package as the target file.\n"
+                        "2. Write standard `testing` package assertions (`func TestBugFix(t *testing.T)`) that FAIL on current buggy code (`t.Fatalf(...)`) and PASS once fixed.\n"
+                        f"{repro_feedback}"
+                    )
+                elif repo_lang == "rust":
+                    repro_prompt = (
+                        f"Bug report:\n{req.bug_report}\n\n"
+                        f"Repository AST symbol index:\n{symbol_map}\n\n"
+                        f"Source files:\n{preview_blob}\n\n"
+                        "CRITICAL RULES (Rust `cargo test`):\n"
+                        "1. Set test_file_path to 'tests/bug_fix_test.rs'.\n"
+                        "2. Write a `#[test]` function asserting the expected post-fix output so `cargo test` FAILS on buggy code and PASSES once fixed.\n"
+                        f"{repro_feedback}"
+                    )
+                elif repo_lang == "cpp":
+                    repro_prompt = (
+                        f"Bug report:\n{req.bug_report}\n\n"
+                        f"Repository AST symbol index:\n{symbol_map}\n\n"
+                        f"Source files:\n{preview_blob}\n\n"
+                        "CRITICAL RULES (C/C++ `g++`):\n"
+                        "1. Set test_file_path to 'test_bug_fix.cpp'.\n"
+                        "2. Include the target header/source (avoid duplicate `main()` symbols) and use `<cassert>` `assert(...)` in `int main()` so the binary aborts with non-zero exit code on buggy output and exits 0 once fixed.\n"
+                        f"{repro_feedback}"
+                    )
+                elif repo_lang == "java":
+                    repro_prompt = (
+                        f"Bug report:\n{req.bug_report}\n\n"
+                        f"Repository AST symbol index:\n{symbol_map}\n\n"
+                        f"Source files:\n{preview_blob}\n\n"
+                        "CRITICAL RULES (Java `javac` + `java`):\n"
+                        "1. Set test_file_path to 'BugFixTest.java' (default package, `public class BugFixTest`).\n"
+                        "2. In `public static void main(String[] args)`, throw `new AssertionError(...)` if buggy output occurs and exit 0 when fixed.\n"
+                        f"{repro_feedback}"
+                    )
+                elif repo_lang == "javascript":
+                    repro_prompt = (
+                        f"Bug report:\n{req.bug_report}\n\n"
+                        f"Repository AST symbol index:\n{symbol_map}\n\n"
+                        f"Source files:\n{preview_blob}\n\n"
+                        "CRITICAL RULES (JavaScript / Node built-in test runner):\n"
+                        "1. Set test_file_path to 'test_bug_fix.mjs'.\n"
+                        "2. Import `test` from `'node:test'` and `assert` from `'node:assert/strict'`, and import the target function from its relative ES module path (e.g., `import { fn } from './path/file.js';`).\n"
+                        "3. Assert the EXPECTED CORRECT post-fix behavior so `node --test test_bug_fix.mjs` FAILS on the current buggy code and PASSES once fixed.\n"
+                        f"{repro_feedback}"
+                    )
+                else:
+                    repro_prompt = (
+                        f"Bug report:\n{req.bug_report}\n\n"
+                        f"Repository AST symbol index:\n{symbol_map}\n\n"
+                        f"Source files:\n{preview_blob}\n\n"
+                        "CRITICAL RULES:\n"
+                        "1. Assert the EXPECTED CORRECT post-fix behavior (e.g., `assert calculate_discount(0, 10) == 0.0` and `assert calculate_discount(100, 20) == 80.0`).\n"
+                        "2. DO NOT use `pytest.raises(...)` to expect the bug's crash—the test MUST FAIL on the current buggy code and PASS once fixed.\n"
+                        "3. Use clean top-level imports (e.g., `from calculator import ...`). If the target file imports third-party packages not installed in the runner (like `flask`), either target pure helper functions or stub missing modules in `sys.modules` before importing so pytest does not fail with exit code 2 collection error.\n""4. NEVER use `MagicMock` or `Mock` for objects whose string/XML/JSON output is asserted—either use the real library or write a tiny lightweight stub class that returns real strings/dicts.\n"
+                        f"{repro_feedback}"
+                    )
 
                 last_syntax_err = ""
                 candidate_plan = None
@@ -191,6 +280,9 @@ class VeriPatchOrchestrator:
                     cand = self._generate_structured(
                         attempt_prompt, ReproTestPlan, temperature=0.0
                     )
+                    if repo_lang != "python":
+                        candidate_plan = cand
+                        break
                     try:
                         ast.parse(cand.test_code)
                         candidate_plan = cand
