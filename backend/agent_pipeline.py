@@ -208,6 +208,15 @@ class VeriPatchOrchestrator:
                         )
 
             repro_plan = None
+            if repro_plan and getattr(repro_plan, "file_path", ""):
+                fp = repro_plan.file_path.strip()
+                if fp.endswith(".py") and req.test_command.startswith("node --test"):
+                    req.test_command = f"pytest {fp}"
+                elif fp.endswith((".mjs", ".js")) and req.test_command.startswith("pytest"):
+                    req.test_command = f"node --test {fp}"
+                elif fp.endswith(".cpp") and not fp.endswith("test_bug_fix.cpp"):
+                    req.test_command = f"g++ -std=c++17 -I. {fp} -o /tmp/vp_cpp_test && /tmp/vp_cpp_test"
+
             fail_code = 0
             fail_logs = ""
             sandbox_mode = "Local Venv Sandbox"
