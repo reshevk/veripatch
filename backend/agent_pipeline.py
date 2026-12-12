@@ -1,0 +1,330 @@
+import os
+import json
+import time
+import shutil
+import tempfile
+import difflib
+from pathlib import Path
+from typing import AsyncGenerator, Dict, Type, TypeVar
+import httpx
+from dotenv import load_dotenv
+from git import Repo
+from pydantic import BaseModel
+from openai import OpenAI
+from google import genai
+from google.genai import types
+
+from models import (
+    PatchRequest,
+    ParsedVoiceIntent,
+    PipelineEvent,
+    ReproTestPlan,
+    FixPatchPlan,
+)
+from ast_indexer import ASTIndexer
+from sandbox import DockerSandbox
+
+T = TypeVar("T", bound=BaseModel)
+
+
+class VeriPatchOrchestrator:
+    def __init__(self):
+        env_path = Path(__file__).resolve().parent / ".env"
+        load_dotenv(env_path, override=True)
+        self.sandbox = DockerSandbox()
+        groq_key = os.getenv("GROQ_API_KEY", "").strip()
+        gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+
+        if groq_key:
+            self.provider = "groq"
+            self.groq_client = OpenAI(
+                api_key=groq_key,
+                base_url="https://api.groq.com/openai/v1",
+            )
+            self.model = "llama-3.3-70b-versatile"
+        else:
+            self.provider = "gemini"
+            self.gemini_client = genai.Client(api_key=gemini_key)
+            self.model = "gemini-3.5-flash-lite"
+
+    def _generate_structured(
+        self, prompt: str, schema: Type[T], temperature: float = 0.1
+    ) -> T:
+        if self.provider == "groq":
+            schema_json = json.dumps(schema.model_json_schema())
+            resp = self.groq_client.chat.completions.create(
+                model=self.model,
+                temperature=temperature,
+                response_format={"type": "json_object"},
+                messages=[
+                    {
+                        "role": "system",
+                        "content": f"Return ONLY valid JSON matching this JSON Schema:\n{schema_json}",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            return schema.model_validate_json(resp.choices[0].message.content)
+
+        last_err = None
+        for attempt in range(5):
+            try:
+                resp = self.gemini_client.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema,
+                        temperature=temperature,
+                    ),
+                )
+                return schema.model_validate_json(resp.text)
+            except Exception as err:
+                last_err = err
+                err_str = str(err)
+                if "503" in err_str or "429" in err_str or "UNAVAILABLE" in err_str:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise
+        raise last_err
+
+    def parse_wispr_dictation(
+        self, raw_speech: str, default_repo: str = ""
+    ) -> PatchRequest:
+        prompt = (
+            "Extract structured repository and bug parameters from this voice-dictated engineering brief.\n"
+            f"Default repo URL if none spoken: {default_repo}\n"
+            "If base_branch is not mentioned, use 'main'. If test_command is not mentioned, use 'pytest'.\n"
+            "Normalize spoken GitHub URLs (e.g., 'github dot com slash user slash repo' -> 'https://github.com/user/repo').\n\n"
+            f"Spoken brief:\n{raw_speech}"
+        )
+        parsed = self._generate_structured(prompt, ParsedVoiceIntent, temperature=0.0)
+        return PatchRequest(**parsed.model_dump())
+
+    async def run(self, req: PatchRequest) -> AsyncGenerator[PipelineEvent, None]:
+        work_dir = tempfile.mkdtemp(prefix="veripatch_")
+        try:
+            # 1. Clone Repository
+            yield PipelineEvent(
+                stage="CLONING",
+                message=f"Cloning {req.repo_url} ({req.base_branch})...",
+            )
+            repo = Repo.clone_from(
+                req.repo_url, work_dir, branch=req.base_branch, depth=1
+            )
+
+            # 2. AST Symbol Indexing
+            yield PipelineEvent(
+                stage="INDEXING_AST",
+                message="Parsing Python AST with tree-sitter...",
+            )
+            indexer = ASTIndexer(work_dir)
+            symbols = indexer.index_repository()
+            symbol_map = "\n".join(
+                f"- {s.file_path}:{s.start_line}-{s.end_line} | {s.kind} `{s.name}` ({s.signature})"
+                for s in symbols[:120]
+            )
+            yield PipelineEvent(
+                stage="INDEXING_AST",
+                message=f"Indexed {len(symbols)} AST symbols across repository.",
+                log_output=symbol_map,
+            )
+
+            # 3. Generate Reproduction Test
+            yield PipelineEvent(
+                stage="GENERATING_REPRO_TEST",
+                message="Synthesizing failing reproduction test...",
+            )
+            candidate_paths = list(dict.fromkeys(s.file_path for s in symbols[:20]))
+            preview_files = indexer.read_files(candidate_paths[:5])
+            preview_blob = "\n\n".join(f"=== {k} ===\n{v}" for k, v in preview_files.items())
+            repro_prompt = (
+                f"Bug report:\n{req.bug_report}\n\n"
+                f"Repository AST symbol index:\n{symbol_map}\n\n"
+                f"Source files:\n{preview_blob}\n\n"
+                "Identify the relevant source files in `target_files` and write a clean, runnable pytest file "
+                "using top-level module imports (e.g., `from calculator import ...`) that reproduces this bug "
+                "and FAILS on the current buggy code."
+            )
+            repro_plan = self._generate_structured(
+                repro_prompt, ReproTestPlan, temperature=0.2
+            )
+
+            test_path = Path(work_dir) / repro_plan.test_file_path
+            test_path.parent.mkdir(parents=True, exist_ok=True)
+            test_path.write_text(repro_plan.test_code, encoding="utf-8")
+
+            # 4. Verify FAIL in Sandbox
+            yield PipelineEvent(
+                stage="VERIFYING_FAIL",
+                message=f"Running `{req.test_command}` in isolated sandbox to confirm bug reproduction...",
+            )
+            fail_code, fail_logs = self.sandbox.run_tests(work_dir, req.test_command)
+            if fail_code in (2, 4, 5, 126, 127):
+                yield PipelineEvent(
+                    stage="FAILED",
+                    message=f"Test runner command not found (exit code {fail_code}).",
+                    log_output=fail_logs,
+                )
+                return
+            if fail_code == 0:
+                yield PipelineEvent(
+                    stage="FAILED",
+                    message="Reproduction test passed unexpectedly before patching; aborting to avoid false positive.",
+                    log_output=fail_logs,
+                )
+                return
+
+            yield PipelineEvent(
+                stage="VERIFYING_FAIL",
+                message=f"Bug reproduced (exit code {fail_code}). Entering self-healing patch loop...",
+                log_output=fail_logs,
+            )
+
+            # 5 & 6. Multi-File Patch + Self-Correction Retry Loop (Max 3 Attempts)
+            original_files: Dict[str, str] = indexer.read_files(repro_plan.target_files)
+            last_failure_logs = fail_logs
+            fix_plan = None
+            unified_diff = ""
+            pass_logs = ""
+            verified = False
+
+            for attempt in range(1, 4):
+                yield PipelineEvent(
+                    stage="GENERATING_FIX",
+                    message=f"Attempt {attempt}/3: Synthesizing multi-file patch from AST context + sandbox trace...",
+                )
+                files_blob = "\n\n".join(
+                    f"=== FILE: {k} ===\n{v}" for k, v in original_files.items()
+                )
+                fix_prompt = (
+                    f"Bug report:\n{req.bug_report}\n\n"
+                    f"Failing reproduction test ({repro_plan.test_file_path}):\n{repro_plan.test_code}\n\n"
+                    f"Latest sandbox test failure output:\n{last_failure_logs}\n\n"
+                    f"Original source files:\n{files_blob}\n\n"
+                    "Return complete corrected file contents in `patches` so all tests pass without breaking existing behavior."
+                )
+                fix_plan = self._generate_structured(
+                    fix_prompt, FixPatchPlan, temperature=0.1
+                )
+
+                diff_chunks = []
+                for fp in fix_plan.patches:
+                    target_abs = Path(work_dir) / fp.target_file
+                    orig_text = original_files.get(
+                        fp.target_file,
+                        target_abs.read_text(encoding="utf-8")
+                        if target_abs.exists()
+                        else "",
+                    )
+                    target_abs.parent.mkdir(parents=True, exist_ok=True)
+                    target_abs.write_text(fp.updated_file_content, encoding="utf-8")
+
+                    diff_chunks.append(
+                        "".join(
+                            difflib.unified_diff(
+                                orig_text.splitlines(keepends=True),
+                                fp.updated_file_content.splitlines(keepends=True),
+                                fromfile=f"a/{fp.target_file}",
+                                tofile=f"b/{fp.target_file}",
+                            )
+                        )
+                    )
+
+                unified_diff = "\n".join(chunk for chunk in diff_chunks if chunk)
+
+                yield PipelineEvent(
+                    stage="VERIFYING_PASS",
+                    message=f"Attempt {attempt}/3: Running `{req.test_command}` in sandbox to verify FAIL -> PASS...",
+                    diff=unified_diff,
+                )
+                pass_code, pass_logs = self.sandbox.run_tests(
+                    work_dir, req.test_command
+                )
+                if pass_code == 0:
+                    verified = True
+                    break
+
+                last_failure_logs = pass_logs
+                yield PipelineEvent(
+                    stage="VERIFYING_PASS",
+                    message=f"Attempt {attempt}/3 failed (exit code {pass_code}). Feeding traceback back to LLM...",
+                    log_output=pass_logs,
+                    diff=unified_diff,
+                )
+
+            if not verified or fix_plan is None:
+                yield PipelineEvent(
+                    stage="FAILED",
+                    message="Patch could not pass sandbox verification after 3 attempts.",
+                    log_output=pass_logs,
+                    diff=unified_diff,
+                )
+                return
+
+            # 7. Optional GitHub PR Creation
+            pr_url = None
+            if req.auto_create_pr and os.getenv("GITHUB_TOKEN"):
+                yield PipelineEvent(
+                    stage="OPENING_PR",
+                    message="Pushing verified branch and opening GitHub PR...",
+                )
+                pr_url = await self._open_github_pr(repo, req, fix_plan, pass_logs)
+
+            yield PipelineEvent(
+                stage="COMPLETED",
+                message="Verified FAIL -> PASS patch ready!",
+                log_output=pass_logs,
+                diff=unified_diff,
+                pr_url=pr_url,
+            )
+        except Exception as exc:
+            yield PipelineEvent(
+                stage="FAILED",
+                message=f"Pipeline error: {exc}",
+            )
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+    async def _open_github_pr(
+        self, repo: Repo, req: PatchRequest, fix_plan: FixPatchPlan, test_logs: str
+    ) -> str:
+        token = os.environ["GITHUB_TOKEN"]
+        branch_name = f"veripatch/fix-{os.urandom(3).hex()}"
+        repo.git.checkout("-b", branch_name)
+        repo.git.add(A=True)
+        repo.index.commit(fix_plan.commit_message)
+
+        authed_url = req.repo_url.replace(
+            "https://", f"https://x-access-token:{token}@"
+        )
+        repo.remote("origin").set_url(authed_url)
+        repo.remote("origin").push(branch_name)
+
+        repo_clean = req.repo_url.rstrip("/")
+        if repo_clean.endswith(".git"):
+            repo_clean = repo_clean[:-4]
+        parts = repo_clean.split("/")
+        owner, repo_name = parts[-2], parts[-1]
+
+        pr_body = (
+            f"{fix_plan.pr_body}\n\n"
+            "### Sandbox Verification (`FAIL -> PASS`)\n"
+            f"```text\n{test_logs[-1500:]}\n```"
+        )
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(
+                f"https://api.github.com/repos/{owner}/{repo_name}/pulls",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                json={
+                    "title": fix_plan.pr_title,
+                    "head": branch_name,
+                    "base": req.base_branch,
+                    "body": pr_body,
+                },
+            )
+            resp.raise_for_status()
+            return resp.json()["html_url"]
