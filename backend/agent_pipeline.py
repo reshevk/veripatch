@@ -25,6 +25,17 @@ from models import (
 from ast_indexer import ASTIndexer
 from sandbox import DockerSandbox
 
+def _gemini_clean_schema(schema_or_cls):
+    raw = schema_or_cls.model_json_schema() if hasattr(schema_or_cls, "model_json_schema") else schema_or_cls
+    def _strip(obj):
+        if isinstance(obj, dict):
+            return {k: _strip(v) for k, v in obj.items() if k != "default"}
+        if isinstance(obj, list):
+            return [_strip(i) for i in obj]
+        return obj
+    return _strip(raw)
+
+
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -75,7 +86,7 @@ class VeriPatchOrchestrator:
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
-                        response_schema=schema,
+                        response_schema=_gemini_clean_schema(schema),
                         temperature=temperature,
                     ),
                 )
