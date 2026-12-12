@@ -66,7 +66,7 @@ interface PipelineEvent {
 const API_BASE = (import.meta.env.VITE_API_URL as string) || (window.location.port === "5173" ? "http://127.0.0.1:8000" : "");
 
 const PIPELINE_STEPS = [
-  { id: "PARSING_VOICE", label: "Voice Intent" },
+  { id: "PARSING_VOICE", label: "Intent Parse" },
   { id: "CLONING", label: "Repository" },
   { id: "INDEXING_AST", label: "AST Index" },
   { id: "GENERATING_REPRO_TEST", label: "Repro Test" },
@@ -343,29 +343,7 @@ export default function App() {
             )}
           </div>
 
-          {/* Default Repository Field in Sidebar */}
-          <div className="mt-6 px-2">
-            <label
-              htmlFor="sidebar-repo"
-              className="mb-1.5 block text-[14px] font-semibold"
-              style={{ color: "var(--ember-text-primary)" }}
-            >
-              Default Repository
-            </label>
-            <div className="relative">
-              <input
-                id="sidebar-repo"
-                type="text"
-                value={defaultRepo}
-                onChange={(e) => setDefaultRepo(e.target.value)}
-                placeholder="github.com/owner/repo"
-                className="ember-input w-full px-[12px] py-[8px] text-[14px]"
-              />
-            </div>
-            <p className="mt-1.5 text-[12px]" style={{ color: "var(--ember-neutral)" }}>
-              Used automatically when omitted from voice dictation.
-            </p>
-          </div>
+
         </div>
 
         {/* Bottom Theme Toggle & Status */}
@@ -432,7 +410,7 @@ export default function App() {
                 className="mt-1 text-[16px]"
                 style={{ color: "var(--ember-text-secondary)" }}
               >
-                Speak an issue brief, reproduce it with a failing test suite, and verify the minimal patch before merging.
+                Describe an issue brief, reproduce it with a failing test suite, and verify the minimal patch before merging.
               </p>
             </div>
 
@@ -462,6 +440,8 @@ export default function App() {
 
           {/* Voice Brief Studio */}
           <VoiceCommandInput
+            repoUrl={defaultRepo}
+            onRepoUrlChange={setDefaultRepo}
             onSubmitVoiceBrief={handleVoiceBrief}
             disabled={running}
           />
@@ -867,7 +847,7 @@ export default function App() {
                   >
                     <p>Sandbox idle.</p>
                     <p className="mt-1 text-[12px]">
-                      Select a preset chip or dictate a brief to begin verification.
+                      Select a preset chip or enter an issue brief to begin verification.
                     </p>
                   </div>
                 ) : (

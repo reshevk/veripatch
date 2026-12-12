@@ -1,7 +1,9 @@
 import React, { useRef, useState, useEffect } from "react";
-import { Mic, Play, GitPullRequest, X } from "lucide-react";
+import { Play, GitPullRequest, FolderGit2, X } from "lucide-react";
 
 interface Props {
+  repoUrl: string;
+  onRepoUrlChange: (url: string) => void;
   onSubmitVoiceBrief: (rawTranscript: string, autoPr: boolean) => void;
   disabled?: boolean;
 }
@@ -13,20 +15,24 @@ const PRESETS = [
     text: "In repo github.com/reshevk/veripatch-demo-bug, calculate_discount throws ZeroDivisionError when price is zero and computes the discount ratio backward. Write a pytest test and verify the fix.",
   },
   {
-    id: "auto-audit", label: "Autonomous Bug Hunt",
-    text: "Scan repo github.com/reshevk/veripatch-demo-bug, automatically find a bug, write a failing pytest test, and verify the patch."
+    id: "auto-audit",
+    label: "Autonomous Bug Hunt",
+    text: "Scan repo github.com/reshevk/veripatch-demo-bug, automatically find a bug, write a failing pytest test, and verify the patch.",
   },
   {
-    id: "cart-coupon", label: "Cart Coupon Bug",
-    text: "In repo github.com/reshevk/veripatch-demo-bug, apply_coupon in cart.py adds the percentage discount instead of subtracting it and allows negative totals on FLAT50. Write a pytest test and verify the fix."
+    id: "cart-coupon",
+    label: "Cart Coupon Bug",
+    text: "In repo github.com/reshevk/veripatch-demo-bug, apply_coupon in cart.py adds the percentage discount instead of subtracting it and allows negative totals on FLAT50. Write a pytest test and verify the fix.",
   },
   {
-    id: "split-bill", label: "Split Bill Zero Crash",
-    text: "In repo github.com/reshevk/veripatch-demo-bug, split_bill in orders.py crashes with ZeroDivisionError when people is zero or negative instead of raising ValueError, and does not round to 2 decimals. Write a pytest test and verify the fix."
+    id: "split-bill",
+    label: "Split Bill Zero Crash",
+    text: "In repo github.com/reshevk/veripatch-demo-bug, split_bill in orders.py crashes with ZeroDivisionError when people is zero or negative instead of raising ValueError, and does not round to 2 decimals. Write a pytest test and verify the fix.",
   },
   {
-    id: "username-null", label: "Username Null Crash",
-    text: "In repo github.com/reshevk/veripatch-demo-bug, format_username in users.py crashes with AttributeError when first_name or last_name is None and leaves leading or trailing spaces. Write a pytest test and verify the fix."
+    id: "username-null",
+    label: "Username Null Crash",
+    text: "In repo github.com/reshevk/veripatch-demo-bug, format_username in users.py crashes with AttributeError when first_name or last_name is None and leaves leading or trailing spaces. Write a pytest test and verify the fix.",
   },
   {
     id: "auth",
@@ -35,7 +41,12 @@ const PRESETS = [
   },
 ];
 
-export function VoiceCommandInput({ onSubmitVoiceBrief, disabled }: Props) {
+export function VoiceCommandInput({
+  repoUrl,
+  onRepoUrlChange,
+  onSubmitVoiceBrief,
+  disabled,
+}: Props) {
   const [text, setText] = useState("");
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [autoPr, setAutoPr] = useState(false);
@@ -69,14 +80,14 @@ export function VoiceCommandInput({ onSubmitVoiceBrief, disabled }: Props) {
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const nextVal = e.target.value;
-    const isBulkVoiceInjection = nextVal.length - text.length > 20;
+    const isBulkInjection = nextVal.length - text.length > 20;
     setText(nextVal);
     setActivePreset(null);
 
     if (/\b(run it|execute patch|start verification)\.?$/i.test(nextVal.trim())) {
       setCountdown(null);
       onSubmitVoiceBrief(nextVal, autoPr);
-    } else if (isBulkVoiceInjection && nextVal.trim().length > 25) {
+    } else if (isBulkInjection && nextVal.trim().length > 25) {
       setCountdown(2);
     }
   };
@@ -94,29 +105,16 @@ export function VoiceCommandInput({ onSubmitVoiceBrief, disabled }: Props) {
       className="ember-card p-4"
       style={{ borderLeftWidth: "4px", borderLeftColor: "var(--ember-primary)" }}
     >
-      {/* Header Row */}
+      {/* Header Row with Preset Chips */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Mic className="h-4 w-4" style={{ color: "var(--ember-primary)" }} />
-          <label
-            htmlFor="wispr-brief-input"
-            className="text-[14px] font-semibold"
-            style={{ color: "var(--ember-text-primary)" }}
-          >
-            Wispr Flow Voice Brief
-          </label>
-          <span
-            className="rounded-[4px] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide"
-            style={{
-              backgroundColor: "rgba(245, 158, 11, 0.16)",
-              color: "var(--ember-warning)",
-            }}
-          >
-            ⌘K · Hold Fn
-          </span>
-        </div>
+        <label
+          htmlFor="issue-brief-input"
+          className="text-[14px] font-semibold"
+          style={{ color: "var(--ember-text-primary)" }}
+        >
+          Issue Brief
+        </label>
 
-        {/* Category Chips (Pill-shaped 9999px radius, 6px 14px padding) */}
         <div className="flex flex-wrap items-center gap-2">
           {PRESETS.map((preset) => {
             const isSelected = activePreset === preset.id;
@@ -148,16 +146,36 @@ export function VoiceCommandInput({ onSubmitVoiceBrief, disabled }: Props) {
         </div>
       </div>
 
-      {/* Textarea Input (16px font, 12px padding, 8px radius) */}
+      {/* Center Repository Input Box (no placeholder) */}
+      <div className="mb-3">
+        <label
+          htmlFor="center-repo-input"
+          className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold"
+          style={{ color: "var(--ember-text-secondary)" }}
+        >
+          <FolderGit2 className="h-3.5 w-3.5" style={{ color: "var(--ember-primary)" }} />
+          <span>Target Repository</span>
+        </label>
+        <input
+          id="center-repo-input"
+          type="text"
+          disabled={disabled}
+          value={repoUrl}
+          onChange={(e) => onRepoUrlChange(e.target.value)}
+          className="ember-input w-full px-[12px] py-[9px] text-[14px]"
+          style={{ backgroundColor: "var(--ember-bg)" }}
+        />
+      </div>
+
+      {/* Command / Issue Brief Textarea (no placeholder) */}
       <textarea
-        id="wispr-brief-input"
+        id="issue-brief-input"
         ref={inputRef}
         rows={3}
         disabled={disabled}
         value={text}
         onChange={handleChange}
         onKeyDown={handleKeyDownTextarea}
-        placeholder='Dictate naturally: "In repo github.com/reshevk/veripatch-demo-bug, calculate_discount throws ZeroDivisionError when price is zero..."'
         className="ember-input w-full resize-none p-[12px] text-[16px] leading-relaxed"
         style={{ backgroundColor: "var(--ember-bg)" }}
       />
@@ -189,7 +207,7 @@ export function VoiceCommandInput({ onSubmitVoiceBrief, disabled }: Props) {
                 color: "var(--ember-warning)",
               }}
             >
-              <span>Voice capture complete — starting in {countdown}s</span>
+              <span>Input captured — starting in {countdown}s</span>
               <button
                 type="button"
                 onClick={() => setCountdown(null)}
@@ -201,7 +219,6 @@ export function VoiceCommandInput({ onSubmitVoiceBrief, disabled }: Props) {
           )}
         </div>
 
-        {/* Single Primary Terracotta CTA (40px medium height, 16px horizontal padding) */}
         <button
           type="button"
           disabled={disabled || !text.trim()}
