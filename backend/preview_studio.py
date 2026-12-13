@@ -105,19 +105,33 @@ class PreviewStudioManager:
             for css_file in sorted(src_dir.rglob("*.css")):
                 css_parts.append(css_file.read_text(encoding="utf-8", errors="ignore"))
 
-            # Collect all component/page/context files first, then App.* last so dependencies are defined
             all_js = [
                 f for f in sorted(list(src_dir.rglob("*.tsx")) + list(src_dir.rglob("*.jsx")) + list(src_dir.rglob("*.js")))
                 if f.name not in {"main.jsx", "main.tsx", "index.js", "index.tsx", "vite-env.d.ts"}
             ]
-            non_app = [f for f in all_js if not f.stem.lower() == "app"]
+            # Order: contexts/hooks/utils -> components -> pages -> App last
+            def _priority(f: Path):
+                s = str(f).lower()
+                if f.stem.lower() == "app":
+                    return 90
+                if "context" in s or "hook" in s or "util" in s or "api" in s:
+                    return 10
+                if "component" in s:
+                    return 20
+                if "page" in s:
+                    return 30
+                return 40
+
+            ordered_files = sorted(all_js, key=lambda f: (_priority(f), len(str(f))))
             app_files = [f for f in all_js if f.stem.lower() == "app"]
-            ordered_files = non_app + app_files
 
             if app_files:
+                seen_consts = set()
                 bundled_chunks = []
-                for jf in ordered_files[:35]:
+                for jf in ordered_files[:40]:
                     raw_code = jf.read_text(encoding="utf-8", errors="ignore")
+                    # Rewrite Vite import.meta.env so classic Babel script never throws SyntaxError
+                    raw_code = raw_code.replace("import.meta.env", "window.__IMPORT_META_ENV__")
                     cleaned_lines = []
                     in_multiline_import = False
                     for line in raw_code.splitlines():
@@ -135,6 +149,16 @@ class PreviewStudioManager:
                         line = line.replace("export function ", "function ")
                         line = line.replace("export const ", "const ")
                         line = line.replace("export let ", "let ")
+
+                        # Avoid duplicate top-level const API_URL / api redeclaration across files
+                        if line.startswith("const "):
+                            parts = line.split()
+                            if len(parts) >= 2:
+                                var_name = parts[1].split("=")[0].strip()
+                                if var_name in seen_consts and var_name in {"API_URL", "BASE_URL", "api", "axiosInstance"}:
+                                    line = "// duplicate skipped: " + line
+                                else:
+                                    seen_consts.add(var_name)
                         cleaned_lines.append(line)
                     bundled_chunks.append(f"// --- {jf.name} ---\n" + "\n".join(cleaned_lines))
 
@@ -158,6 +182,8 @@ class PreviewStudioManager:
   <div id="root"></div>
   <div id="preview-err" style="display:none;padding:16px;margin:16px;border-radius:8px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;font-family:monospace;font-size:12px;white-space:pre-wrap;"></div>
   <script>
+    window.__IMPORT_META_ENV__ = {{ VITE_API_URL: "", MODE: "production", DEV: false, PROD: true }};
+    window.process = {{ env: {{ NODE_ENV: "production" }} }};
     window.onerror = function(msg, url, line, col, err) {{
       const box = document.getElementById("preview-err");
       if (box) {{
@@ -166,10 +192,10 @@ class PreviewStudioManager:
       }}
     }};
   </script>
-  <script type="text/babel" data-presets="react,typescript">
+  <script type="text/plain" id="raw-jsx">
     const {{ useState, useEffect, useRef, useMemo, useCallback, useContext, createContext, Fragment }} = React;
 
-    // Lightweight shims for common React Router & UI libraries
+    // Router & navigation shims
     const BrowserRouter = ({{ children }}) => <div className="min-h-screen">{{children}}</div>;
     const HashRouter = BrowserRouter;
     const Routes = ({{ children }}) => {{
@@ -188,10 +214,19 @@ class PreviewStudioManager:
     const useParams = () => ({{}});
     const useSearchParams = () => [new URLSearchParams(), () => {{}}];
 
-    // Generic icon fallback proxy so any lucide-react / heroicons component renders cleanly
-    const __IconFallback = ({{ className = "w-4 h-4 inline-block", ...props }}) => (
-      <span className={{className}} style={{{{ display: "inline-block", width: "1em", height: "1em", borderRadius: "3px", border: "1.5px solid currentColor", opacity: 0.7 }}}} {{...props}} />
-    );
+    // Axios & Toast shims so network/notification calls never crash preview
+    const __noopPromise = () => Promise.resolve({{ data: {{ items: [], products: [], user: null, data: [] }} }});
+    const axios = Object.assign(__noopPromise, {{
+      get: __noopPromise,
+      post: __noopPromise,
+      put: __noopPromise,
+      delete: __noopPromise,
+      patch: __noopPromise,
+      create: () => axios,
+      interceptors: {{ request: {{ use: () => {{}} }}, response: {{ use: () => {{}} }} }},
+    }});
+    const toast = Object.assign(() => {{}}, {{ success: () => {{}}, error: () => {{}}, info: () => {{}}, loading: () => {{}} }});
+    const Toaster = () => null;
 
     {combined_code}
 
@@ -201,6 +236,36 @@ class PreviewStudioManager:
     }} else {{
       document.getElementById("root").innerHTML = '<div style="padding:24px;color:#374151;">No root App component found in src/.</div>';
     }}
+  </script>
+  <script>
+    // Compile via Babel explicitly so any syntax or missing-icon error is caught and auto-shimmed
+    (function bootPreview() {{
+      const raw = document.getElementById("raw-jsx").textContent;
+      function tryRun(extraShims) {{
+        const fullSrc = extraShims + "\n" + raw;
+        const compiled = Babel.transform(fullSrc, {{ presets: ["react", "typescript"], filename: "PreviewApp.tsx" }}).code;
+        (0, eval)(compiled);
+      }}
+      let shims = "";
+      for (let attempt = 0; attempt < 25; attempt++) {{
+        try {{
+          tryRun(shims);
+          return;
+        }} catch (err) {{
+          const m = String(err && err.message || err).match(/([A-Za-z_$][A-Za-z0-9_$]*) is not defined/);
+          if (m && m[1]) {{
+            const sym = m[1];
+            // Auto-shim missing React icons / components / helpers on the fly
+            shims += `const ${{sym}} = (props) => React.createElement("span", {{ className: (props && props.className) || "inline-block w-4 h-4", style: {{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "1em", height: "1em", border: "1.5px solid currentColor", borderRadius: "3px", fontSize: "10px", opacity: 0.75 }} }});\n`;
+            continue;
+          }}
+          const box = document.getElementById("preview-err");
+          box.style.display = "block";
+          box.textContent = "Preview Compile/Runtime Notice:\n" + (err && err.stack ? err.stack : String(err));
+          return;
+        }}
+      }}
+    }})();
   </script>
 </body>
 </html>"""
