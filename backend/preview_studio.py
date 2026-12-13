@@ -87,7 +87,7 @@ class PreviewStudioManager:
                 idx.write_text(html, encoding="utf-8")
                 return {"kind": "prebuilt_web", "build_ok": True, "build_log": "Pre-built web bundle ready"}
 
-        # Case 2: React / Vite / JSX / TSX repo (root, client/, frontend/, web/, app/, ui/, or any non-server subdir)
+        # Case 2: React / Vite / JSX / TSX repo (root, client/, frontend/, web/, app/, ui/)
         pkg_dir = None
         for cand in [repo_dir, repo_dir / "client", repo_dir / "frontend", repo_dir / "web", repo_dir / "app", repo_dir / "ui"]:
             if (cand / "package.json").exists() and ((cand / "src").exists() or (cand / "index.html").exists()):
@@ -105,32 +105,40 @@ class PreviewStudioManager:
             for css_file in sorted(src_dir.rglob("*.css")):
                 css_parts.append(css_file.read_text(encoding="utf-8", errors="ignore"))
 
-            jsx_files = sorted(
-                list(src_dir.rglob("*.tsx")) + list(src_dir.rglob("*.jsx")),
-                key=lambda x: (0 if x.name.startswith("App.") else 1, len(str(x)))
-            )
-            app_source = ""
-            app_name = "App"
-            for jf in jsx_files:
-                code = jf.read_text(encoding="utf-8", errors="ignore")
-                if "export default" in code or "function App" in code or "const App" in code:
-                    app_source = code
-                    app_name = jf.stem
-                    break
+            # Collect all component/page/context files first, then App.* last so dependencies are defined
+            all_js = [
+                f for f in sorted(list(src_dir.rglob("*.tsx")) + list(src_dir.rglob("*.jsx")) + list(src_dir.rglob("*.js")))
+                if f.name not in {"main.jsx", "main.tsx", "index.js", "index.tsx", "vite-env.d.ts"}
+            ]
+            non_app = [f for f in all_js if not f.stem.lower() == "app"]
+            app_files = [f for f in all_js if f.stem.lower() == "app"]
+            ordered_files = non_app + app_files
 
-            if app_source:
-                cleaned_lines = []
-                for line in app_source.splitlines():
-                    s = line.strip()
-                    if s.startswith("import "):
-                        continue
-                    line = line.replace("export default function ", "function ")
-                    line = line.replace("export default ", "const __DefaultExport = ")
-                    line = line.replace("export function ", "function ")
-                    line = line.replace("export const ", "const ")
-                    cleaned_lines.append(line)
-                cleaned_code = "\n".join(cleaned_lines)
+            if app_files:
+                bundled_chunks = []
+                for jf in ordered_files[:35]:
+                    raw_code = jf.read_text(encoding="utf-8", errors="ignore")
+                    cleaned_lines = []
+                    in_multiline_import = False
+                    for line in raw_code.splitlines():
+                        s = line.strip()
+                        if in_multiline_import:
+                            if ";" in s or " from " in s:
+                                in_multiline_import = False
+                            continue
+                        if s.startswith("import "):
+                            if "{" in s and "}" not in s:
+                                in_multiline_import = True
+                            continue
+                        line = line.replace("export default function ", "function ")
+                        line = line.replace("export default ", "const __Export_" + jf.stem.replace("-", "_") + " = ")
+                        line = line.replace("export function ", "function ")
+                        line = line.replace("export const ", "const ")
+                        line = line.replace("export let ", "let ")
+                        cleaned_lines.append(line)
+                    bundled_chunks.append(f"// --- {jf.name} ---\n" + "\n".join(cleaned_lines))
 
+                combined_code = "\n\n".join(bundled_chunks)
                 live_html = f"""<!doctype html>
 <html>
 <head>
@@ -141,22 +149,63 @@ class PreviewStudioManager:
   <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <style>{''.join(css_parts)}</style>
+  <style>
+    body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #111827; }}
+    {''.join(css_parts)}
+  </style>
 </head>
-<body class="bg-stone-950 text-stone-100">
+<body>
   <div id="root"></div>
+  <div id="preview-err" style="display:none;padding:16px;margin:16px;border-radius:8px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;font-family:monospace;font-size:12px;white-space:pre-wrap;"></div>
+  <script>
+    window.onerror = function(msg, url, line, col, err) {{
+      const box = document.getElementById("preview-err");
+      if (box) {{
+        box.style.display = "block";
+        box.textContent = "Preview Runtime Notice: " + msg + (err && err.stack ? "\n" + err.stack : "");
+      }}
+    }};
+  </script>
   <script type="text/babel" data-presets="react,typescript">
-    const {{ useState, useEffect, useRef, useMemo }} = React;
-    {cleaned_code}
-    const RootComp = typeof {app_name} !== "undefined" ? {app_name} : (typeof __DefaultExport !== "undefined" ? __DefaultExport : null);
+    const {{ useState, useEffect, useRef, useMemo, useCallback, useContext, createContext, Fragment }} = React;
+
+    // Lightweight shims for common React Router & UI libraries
+    const BrowserRouter = ({{ children }}) => <div className="min-h-screen">{{children}}</div>;
+    const HashRouter = BrowserRouter;
+    const Routes = ({{ children }}) => {{
+      const arr = React.Children.toArray(children);
+      return arr.length > 0 ? arr[0] : null;
+    }};
+    const Route = ({{ element, children }}) => element || children || null;
+    const Link = ({{ to, children, className, ...rest }}) => (
+      <a href={{"#" + (to || "")}} onClick={{(e) => e.preventDefault()}} className={{className}} {{...rest}}>{{children}}</a>
+    );
+    const NavLink = Link;
+    const Navigate = () => null;
+    const Outlet = () => null;
+    const useNavigate = () => (() => {{}});
+    const useLocation = () => ({{ pathname: "/", search: "", hash: "", state: null }});
+    const useParams = () => ({{}});
+    const useSearchParams = () => [new URLSearchParams(), () => {{}}];
+
+    // Generic icon fallback proxy so any lucide-react / heroicons component renders cleanly
+    const __IconFallback = ({{ className = "w-4 h-4 inline-block", ...props }}) => (
+      <span className={{className}} style={{{{ display: "inline-block", width: "1em", height: "1em", borderRadius: "3px", border: "1.5px solid currentColor", opacity: 0.7 }}}} {{...props}} />
+    );
+
+    {combined_code}
+
+    const RootComp = typeof App !== "undefined" ? App : (typeof __Export_App !== "undefined" ? __Export_App : null);
     if (RootComp) {{
       ReactDOM.createRoot(document.getElementById("root")).render(<RootComp />);
+    }} else {{
+      document.getElementById("root").innerHTML = '<div style="padding:24px;color:#374151;">No root App component found in src/.</div>';
     }}
   </script>
 </body>
 </html>"""
                 (serve_dir / "index.html").write_text(live_html, encoding="utf-8")
-                return {"kind": "react_live", "build_ok": True, "build_log": f"Instant React live preview ({app_name})"}
+                return {"kind": "react_live", "build_ok": True, "build_log": "Instant React live preview ready"}
 
         # Case 3: Static HTML repo (index.html in root, client/, frontend/, public/, or templates/)
         for candidate in [repo_dir, repo_dir / "client", repo_dir / "frontend", repo_dir / "public", repo_dir / "templates"]:
