@@ -109,7 +109,7 @@ class PreviewStudioManager:
                 f for f in sorted(list(src_dir.rglob("*.tsx")) + list(src_dir.rglob("*.jsx")) + list(src_dir.rglob("*.js")))
                 if f.name not in {"main.jsx", "main.tsx", "index.js", "index.tsx", "vite-env.d.ts"}
             ]
-            # Order: contexts/hooks/utils -> components -> pages -> App last
+
             def _priority(f: Path):
                 s = str(f).lower()
                 if f.stem.lower() == "app":
@@ -126,11 +126,11 @@ class PreviewStudioManager:
             app_files = [f for f in all_js if f.stem.lower() == "app"]
 
             if app_files:
-                seen_consts = set()
+                import re as _re
+                seen_top_names = set()
                 bundled_chunks = []
                 for jf in ordered_files[:40]:
                     raw_code = jf.read_text(encoding="utf-8", errors="ignore")
-                    # Rewrite Vite import.meta.env so classic Babel script never throws SyntaxError
                     raw_code = raw_code.replace("import.meta.env", "window.__IMPORT_META_ENV__")
                     cleaned_lines = []
                     in_multiline_import = False
@@ -150,15 +150,17 @@ class PreviewStudioManager:
                         line = line.replace("export const ", "const ")
                         line = line.replace("export let ", "let ")
 
-                        # Avoid duplicate top-level const API_URL / api redeclaration across files
-                        if line.startswith("const "):
-                            parts = line.split()
-                            if len(parts) >= 2:
-                                var_name = parts[1].split("=")[0].strip()
-                                if var_name in seen_consts and var_name in {"API_URL", "BASE_URL", "api", "axiosInstance"}:
-                                    line = "// duplicate skipped: " + line
+                        # Deduplicate top-level const/let/function declarations across files so Babel never throws SyntaxError
+                        m_decl = _re.match(r"^(const|let|var|function)\s+([A-Za-z_$][A-Za-z0-9_$]*)", line)
+                        if m_decl:
+                            decl_kind, decl_name = m_decl.group(1), m_decl.group(2)
+                            if decl_name in seen_top_names:
+                                if decl_kind == "function":
+                                    line = line.replace(f"function {decl_name}", f"function __dup_{jf.stem}_{decl_name}", 1)
                                 else:
-                                    seen_consts.add(var_name)
+                                    line = "// duplicate top-level skipped: " + line
+                            else:
+                                seen_top_names.add(decl_name)
                         cleaned_lines.append(line)
                     bundled_chunks.append(f"// --- {jf.name} ---\n" + "\n".join(cleaned_lines))
 
@@ -211,11 +213,29 @@ class PreviewStudioManager:
     const Outlet = () => null;
     const useNavigate = () => (() => {{}});
     const useLocation = () => ({{ pathname: "/", search: "", hash: "", state: null }});
-    const useParams = () => ({{}});
+    const useParams = () => ({{ id: "1" }});
     const useSearchParams = () => [new URLSearchParams(), () => {{}}];
 
-    // Axios & Toast shims so network/notification calls never crash preview
-    const __noopPromise = () => Promise.resolve({{ data: {{ items: [], products: [], user: null, data: [] }} }});
+    // Socket.io, Axios & Toast shims so offline preview never hangs on localhost:5001
+    const __mockSocket = {{ on: () => __mockSocket, off: () => __mockSocket, emit: () => __mockSocket, disconnect: () => {{}}, close: () => {{}} }};
+    const io = () => __mockSocket;
+    const __sampleItems = [
+      {{ _id: "1", title: "MacBook Air M2 Sleeve & Stand", price: 1200, category: "Electronics", condition: "Like New", status: "available", images: [], seller: {{ name: "Aarav S.", hostel: "BH-2" }}, description: "Barely used laptop stand and protective sleeve." }},
+      {{ _id: "2", title: "Engineering Mathematics & DSA Textbooks", price: 450, category: "Books", condition: "Good", status: "available", images: [], seller: {{ name: "Priya K.", hostel: "GH-1" }}, description: "Complete semester bundle with clean notes." }},
+      {{ _id: "3", title: "Hero Sprint Campus Cycle", price: 3800, category: "Cycles", condition: "Good", status: "available", images: [], seller: {{ name: "Rohan M.", hostel: "BH-4" }}, description: "Recently serviced, lock included." }},
+      {{ _id: "4", title: "Study Desk Lamp + Extension Board", price: 650, category: "Furniture", condition: "Like New", status: "available", images: [], seller: {{ name: "Neha R.", hostel: "GH-2" }}, description: "Warm/cool brightness modes." }},
+    ];
+    const __noopPromise = () => Promise.resolve({{
+      data: {{
+        items: __sampleItems,
+        listings: __sampleItems,
+        products: __sampleItems,
+        announcements: [{{ _id: "a1", title: "Welcome to UniMart Campus Marketplace", message: "Verified student-to-student listings live.", createdAt: new Date().toISOString() }}],
+        unreadCount: 1,
+        user: null,
+        data: __sampleItems,
+      }}
+    }});
     const axios = Object.assign(__noopPromise, {{
       get: __noopPromise,
       post: __noopPromise,
@@ -229,6 +249,15 @@ class PreviewStudioManager:
     const Toaster = () => null;
 
     {combined_code}
+
+    // Override axios.create if api.js replaced API with a real axios instance pointing to localhost:5001
+    if (typeof API !== "undefined" && API && typeof API.get === "function") {{
+      API.get = __noopPromise;
+      API.post = __noopPromise;
+      API.put = __noopPromise;
+      API.delete = __noopPromise;
+      API.patch = __noopPromise;
+    }}
 
     class __PreviewErrorBoundary extends React.Component {{
       constructor(props) {{ super(props); this.state = {{ err: null }}; }}
@@ -259,7 +288,6 @@ class PreviewStudioManager:
     }}
   </script>
   <script>
-    // Compile via Babel explicitly so any syntax or missing-icon error is caught and auto-shimmed
     (function bootPreview() {{
       const raw = document.getElementById("raw-jsx").textContent;
       function tryRun(extraShims) {{
@@ -268,7 +296,7 @@ class PreviewStudioManager:
         (0, eval)(compiled);
       }}
       let shims = "";
-      for (let attempt = 0; attempt < 25; attempt++) {{
+      for (let attempt = 0; attempt < 40; attempt++) {{
         try {{
           tryRun(shims);
           return;
@@ -276,7 +304,6 @@ class PreviewStudioManager:
           const m = String(err && err.message || err).match(/([A-Za-z_$][A-Za-z0-9_$]*) is not defined/);
           if (m && m[1]) {{
             const sym = m[1];
-            // Auto-shim missing React icons / components / helpers on the fly
             shims += `const ${{sym}} = (props) => React.createElement("span", {{ className: (props && props.className) || "inline-block w-4 h-4", style: {{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "1em", height: "1em", border: "1.5px solid currentColor", borderRadius: "3px", fontSize: "10px", opacity: 0.75 }} }});\n`;
             continue;
           }}
