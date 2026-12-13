@@ -468,7 +468,7 @@ export default function App() {
               }}
               className="text-[13px] font-semibold transition"
             >
-              Live Repo Preview &amp; What-If Simulator
+              Live Repo Preview &amp; What If Studios
             </button>
           </div>
 

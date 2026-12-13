@@ -268,7 +268,7 @@ class PreviewStudioManager:
         file_list, repo_blob = self._collect_repo_files(after_repo)
 
         prompt = (
-            "You are VeriPatch's What-If Visual & Code Change Simulator.\n"
+            "You are VeriPatch's What If Studios visual & code change engine.\n"
             f"User requested change: {instruction}\n\n"
             "Inspect the repository files below and generate the exact minimal file modifications to implement the requested change cleanly.\n"
             "- If this is a web/UI repo (HTML/CSS/React/JSX/TSX), implement the visual/layout/color/component change directly in the real source files so it renders immediately in a live preview.\n"
@@ -395,7 +395,7 @@ class PreviewStudioManager:
         pr_title = plan.get("pr_title") or commit_msg
         pr_body = (
             f"{plan.get('pr_body') or plan.get('summary') or ''}\n\n"
-            f"### VeriPatch What-If Impact Verdict: `{plan.get('verdict', 'SAFE')}`"
+            f"### VeriPatch What If Studios Impact Verdict: `{plan.get('verdict', 'SAFE')}`"
         )
         async with httpx.AsyncClient() as client:
             resp = await client.post(

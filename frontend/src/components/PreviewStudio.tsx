@@ -112,7 +112,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "What-If simulation failed.");
+      if (!res.ok) throw new Error(data.detail || "What If Studios simulation failed.");
       setSimResult(data);
     } catch (err: any) {
       setErrorMsg(err.message || String(err));
@@ -496,7 +496,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
                 style={{ borderBottom: "1px solid var(--ember-border)" }}
               >
                 <span className="text-[13px] font-semibold" style={{ color: "var(--ember-primary)" }}>
-                  After What-If Change (Simulated)
+                  After What If Studios Change (Simulated)
                 </span>
                 <a
                   href={resolvePreviewSrc(simResult.after_url)}
