@@ -230,9 +230,30 @@ class PreviewStudioManager:
 
     {combined_code}
 
+    class __PreviewErrorBoundary extends React.Component {{
+      constructor(props) {{ super(props); this.state = {{ err: null }}; }}
+      static getDerivedStateFromError(err) {{ return {{ err }}; }}
+      render() {{
+        if (this.state.err) {{
+          return (
+            <div style={{{{ padding: "16px", margin: "16px", borderRadius: "8px", background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca", fontFamily: "monospace", fontSize: "12px", whiteSpace: "pre-wrap" }}}}>
+              Component Render Notice: {{String(this.state.err && this.state.err.message || this.state.err)}}
+            </div>
+          );
+        }}
+        return this.props.children;
+      }}
+    }}
+
     const RootComp = typeof App !== "undefined" ? App : (typeof __Export_App !== "undefined" ? __Export_App : null);
     if (RootComp) {{
-      ReactDOM.createRoot(document.getElementById("root")).render(<RootComp />);
+      let tree = <RootComp />;
+      if (typeof CartProvider !== "undefined") tree = <CartProvider>{{tree}}</CartProvider>;
+      if (typeof AuthProvider !== "undefined") tree = <AuthProvider>{{tree}}</AuthProvider>;
+      if (typeof ThemeProvider !== "undefined") tree = <ThemeProvider>{{tree}}</ThemeProvider>;
+      ReactDOM.createRoot(document.getElementById("root")).render(
+        <__PreviewErrorBoundary>{{tree}}</__PreviewErrorBoundary>
+      );
     }} else {{
       document.getElementById("root").innerHTML = '<div style="padding:24px;color:#374151;">No root App component found in src/.</div>';
     }}
