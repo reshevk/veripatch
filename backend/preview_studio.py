@@ -221,7 +221,7 @@ class PreviewStudioManager:
         Repo.clone_from(clean_url, str(before_repo), branch=base_branch, depth=1)
 
         indexer = ASTIndexer(str(before_repo))
-        symbols = [s.model_dump() for s in indexer.index()]
+        symbols = [s.model_dump() for s in indexer.detect_language()]
         site_info = self._detect_and_prepare_site(
             before_repo, before_site, symbols, clean_url, "BEFORE"
         )
@@ -309,7 +309,7 @@ class PreviewStudioManager:
                 diff_chunks.append("".join(diff_lines))
 
         indexer = ASTIndexer(str(after_repo))
-        after_symbols = [s.model_dump() for s in indexer.index()]
+        after_symbols = [s.model_dump() for s in indexer.detect_language()]
         site_info = self._detect_and_prepare_site(
             after_repo, after_site, after_symbols, session["repo_url"], "AFTER WHAT-IF"
         )
