@@ -81,10 +81,9 @@ async def push_preview_change(req: PreviewPushRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 from pathlib import Path as _Path
+from fastapi.staticfiles import StaticFiles as _StaticFiles
 
 app.mount("/preview-site", _StaticFiles(directory=str(preview_studio.base_dir), html=True), name="preview_site")
-
-from fastapi.staticfiles import StaticFiles as _StaticFiles
 
 _dist_dir = (_Path(__file__).resolve().parent.parent / "frontend" / "dist")
 if _dist_dir.exists():
