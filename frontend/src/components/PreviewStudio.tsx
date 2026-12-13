@@ -45,15 +45,19 @@ interface SimResult {
 
 const WHAT_IF_PRESETS = [
   {
-    label: "Green Text -> Blue",
-    prompt: "See in the previous the text is green — make it blue and keep contrast accessible.",
+    label: "Theme ko Blue kar do (Hinglish)",
+    prompt: "Bhai, theme ko blue kar do aur contrast accessible rakho.",
   },
   {
-    label: "Search Bar in Middle",
-    prompt: "What if we put a clean search bar right in the middle of the header/top section?",
+    label: "Top pe Search Bar (Hinglish)",
+    prompt: "Bhai, top pe search bar laga do",
   },
   {
-    label: "Add Dark/Accent Banner",
+    label: "Rename → SamiMart",
+    prompt: "Bhai, UniMart ka naam change karke SamiMart kar do.",
+  },
+  {
+    label: "Add Status Banner",
     prompt: "Add a subtle status banner at the top showing Verified Build without breaking existing layout.",
   },
 ];
@@ -77,6 +81,10 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
   const [githubToken, setGithubToken] = useState("");
   const [showTokenInput, setShowTokenInput] = useState(false);
   const [pushSuccess, setPushSuccess] = useState<{ url: string; message: string } | null>(null);
+  const [compareView, setCompareView] = useState<"split" | "curtain">("split");
+  const [sliderPos, setSliderPos] = useState<number>(50);
+  const [viewportWidth, setViewportWidth] = useState<"100%" | "390px">("100%");
+  const [simVersion, setSimVersion] = useState<number>(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleLoadRepo = async () => {
@@ -120,6 +128,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "What If Studios simulation failed.");
       setSimResult(data);
+      setSimVersion((v) => v + 1);
     } catch (err: any) {
       setErrorMsg(err.message || String(err));
     } finally {
@@ -152,8 +161,11 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
     }
   };
 
-  const resolvePreviewSrc = (relUrl: string) =>
-    relUrl.startsWith("http") ? relUrl : `${cleanApiBase}${relUrl}`;
+  const resolvePreviewSrc = (relUrl: string) => {
+    const base = relUrl.startsWith("http") ? relUrl : `${cleanApiBase}${relUrl}`;
+    const sep = base.includes("?") ? "&" : "?";
+    return `${base}${sep}v=${simVersion}`;
+  };
 
   return (
     <div className="space-y-6">
@@ -466,60 +478,161 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
         </section>
       )}
 
-      {/* Step 4: Live Side-by-Side Before / After Preview Iframes */}
+      {/* Step 4: Live Before / After Preview Stage (Side-by-Side or Interactive Curtain Slider) */}
       {loaded && (
-        <section className={`grid grid-cols-1 gap-6 ${simResult ? "lg:grid-cols-2" : ""}`}>
-          <div className="ember-card overflow-hidden">
-            <div
-              className="flex items-center justify-between px-4 py-2.5"
-              style={{ borderBottom: "1px solid var(--ember-border)" }}
-            >
-              <span className="text-[13px] font-semibold">
-                {simResult ? "Before (Current Repo)" : "Live Repository Preview"}
+        <section className="space-y-3">
+          <div className="ember-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <span className="font-code text-[11px] uppercase tracking-wider" style={{ color: "var(--ember-neutral)" }}>
+                Stage · {loaded.site_kind}
               </span>
-              <a
-                href={resolvePreviewSrc(simResult ? simResult.before_url : loaded.preview_url)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[12px]"
-                style={{ color: "var(--ember-neutral)" }}
-              >
-                <span>Open tab</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
+              {simResult && (
+                <div className="ml-2 inline-flex overflow-hidden border" style={{ borderColor: "var(--ember-border)" }}>
+                  <button
+                    type="button"
+                    onClick={() => setCompareView("split")}
+                    className="px-2.5 py-1 text-[12px] font-semibold"
+                    style={{
+                      backgroundColor: compareView === "split" ? "var(--ember-primary)" : "transparent",
+                      color: compareView === "split" ? "#fff" : "var(--ember-text-secondary)",
+                    }}
+                  >
+                    Side-by-Side
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareView("curtain")}
+                    className="px-2.5 py-1 text-[12px] font-semibold"
+                    style={{
+                      backgroundColor: compareView === "curtain" ? "var(--ember-primary)" : "transparent",
+                      color: compareView === "curtain" ? "#fff" : "var(--ember-text-secondary)",
+                    }}
+                  >
+                    Curtain Slider ({sliderPos}%)
+                  </button>
+                </div>
+              )}
             </div>
-            <iframe
-              title="Before Preview"
-              src={resolvePreviewSrc(simResult ? simResult.before_url : loaded.preview_url)}
-              className="h-[460px] w-full bg-white"
-            />
+
+            <div className="flex items-center gap-2">
+              {(["100%", "390px"] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setViewportWidth(w)}
+                  className="border px-2.5 py-1 text-[11px] font-semibold"
+                  style={{
+                    borderColor: "var(--ember-border)",
+                    backgroundColor: viewportWidth === w ? "var(--ember-surface-raised)" : "transparent",
+                    color: "var(--ember-text-primary)",
+                  }}
+                >
+                  {w === "100%" ? "Desktop" : "Mobile 390px"}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {simResult && (
-            <div className="ember-card overflow-hidden">
-              <div
-                className="flex items-center justify-between px-4 py-2.5"
-                style={{ borderBottom: "1px solid var(--ember-border)" }}
-              >
-                <span className="text-[13px] font-semibold" style={{ color: "var(--ember-primary)" }}>
-                  After What If Studios Change (Simulated)
+          {simResult && compareView === "curtain" ? (
+            <div className="ember-card overflow-hidden p-4">
+              <div className="mb-3 flex items-center justify-between gap-4">
+                <span className="text-[12px] font-semibold">Before (Left)</span>
+                <input
+                  type="range"
+                  min={5}
+                  max={95}
+                  value={sliderPos}
+                  onChange={(e) => setSliderPos(Number(e.target.value))}
+                  aria-label="Before and After comparison slider"
+                  className="flex-1 accent-[#0b0b0c]"
+                />
+                <span className="text-[12px] font-semibold" style={{ color: "var(--ember-primary)" }}>
+                  After What If Studios (Right)
                 </span>
-                <a
-                  href={resolvePreviewSrc(simResult.after_url)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[12px]"
-                  style={{ color: "var(--ember-primary)" }}
-                >
-                  <span>Open tab</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
               </div>
-              <iframe
-                title="After Preview"
-                src={resolvePreviewSrc(simResult.after_url)}
-                className="h-[460px] w-full bg-white"
-              />
+              <div className="relative mx-auto h-[500px] overflow-hidden border bg-white" style={{ width: viewportWidth, maxWidth: "100%", borderColor: "var(--ember-border)" }}>
+                <iframe
+                  title="After Preview Layer"
+                  src={resolvePreviewSrc(simResult.after_url)}
+                  className="absolute inset-0 h-full w-full bg-white"
+                />
+                <div
+                  className="absolute inset-y-0 left-0 overflow-hidden border-r-2 border-black bg-white"
+                  style={{ width: `${sliderPos}%` }}
+                >
+                  <iframe
+                    title="Before Preview Layer"
+                    src={resolvePreviewSrc(simResult.before_url)}
+                    className="h-full w-full bg-white"
+                    style={{ width: "100vw", maxWidth: "1150px" }}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className={`grid grid-cols-1 gap-6 ${simResult ? "lg:grid-cols-2" : ""}`}>
+              <div className="ember-card overflow-hidden">
+                <div
+                  className="flex items-center justify-between px-4 py-2.5"
+                  style={{ borderBottom: "1px solid var(--ember-border)" }}
+                >
+                  <span className="text-[13px] font-semibold">
+                    {simResult ? "Fig. 01 — Before (Current Repo)" : "Live Repository Preview"}
+                  </span>
+                  <a
+                    href={resolvePreviewSrc(simResult ? simResult.before_url : loaded.preview_url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[12px]"
+                    style={{ color: "var(--ember-neutral)" }}
+                  >
+                    <span>Open tab</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                <div className="flex justify-center bg-neutral-100/60">
+                  <iframe
+                    title="Before Preview"
+                    src={resolvePreviewSrc(simResult ? simResult.before_url : loaded.preview_url)}
+                    className="h-[480px] bg-white transition-all duration-200"
+                    style={{ width: viewportWidth, maxWidth: "100%" }}
+                  />
+                </div>
+              </div>
+
+              {simResult && (
+                <div
+                  className="ember-card overflow-hidden"
+                  style={{ boxShadow: "8px 8px 0 0 rgba(11,11,12,0.12)" }}
+                >
+                  <div
+                    className="flex items-center justify-between px-4 py-2.5"
+                    style={{ borderBottom: "1px solid var(--ember-border)" }}
+                  >
+                    <span className="text-[13px] font-semibold" style={{ color: "var(--ember-primary)" }}>
+                      Fig. 02 — After What If Studios Change (Simulated)
+                    </span>
+                    <a
+                      href={resolvePreviewSrc(simResult.after_url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[12px]"
+                      style={{ color: "var(--ember-primary)" }}
+                    >
+                      <span>Open tab</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                  <div className="flex justify-center bg-neutral-100/60">
+                    <iframe
+                      title="After Preview"
+                      src={resolvePreviewSrc(simResult.after_url)}
+                      className="h-[480px] bg-white transition-all duration-200"
+                      style={{ width: viewportWidth, maxWidth: "100%" }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -537,12 +650,40 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
               Verified Patch Diff ({simResult.changed_files.join(", ")})
             </span>
           </div>
-          <pre
-            className="font-code max-h-80 overflow-auto p-4 text-[12px] leading-relaxed"
+          <div
+            className="font-code max-h-80 overflow-auto p-3 text-[12px] leading-relaxed"
             style={{ backgroundColor: "var(--ember-bg)" }}
           >
-            {simResult.diff}
-          </pre>
+            {simResult.diff.split("\n").map((line, idx) => {
+              const isAdd = line.startsWith("+") && !line.startsWith("+++");
+              const isDel = line.startsWith("-") && !line.startsWith("---");
+              const isHunk = line.startsWith("@@");
+              return (
+                <div
+                  key={idx}
+                  className="whitespace-pre px-2 py-0.5"
+                  style={{
+                    backgroundColor: isAdd
+                      ? "rgba(22, 163, 74, 0.14)"
+                      : isDel
+                        ? "rgba(220, 38, 38, 0.14)"
+                        : isHunk
+                          ? "rgba(59, 130, 246, 0.1)"
+                          : "transparent",
+                    color: isAdd
+                      ? "#15803d"
+                      : isDel
+                        ? "#b91c1c"
+                        : isHunk
+                          ? "#1d4ed8"
+                          : "inherit",
+                  }}
+                >
+                  {line || " "}
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
     </div>

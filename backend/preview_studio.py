@@ -130,7 +130,7 @@ class PreviewStudioManager:
                 wrapper.write_text(
                     'import React from "react";\n'
                     'import { createRoot } from "react-dom/client";\n'
-                    f'import App from "./{app_entry.name}";\n'
+                    f'import * as _AppMod from "./{app_entry.name}"; const App = _AppMod.default || _AppMod.App || (typeof window !== "undefined" && window.App) || (() => null);\n'
                     'class Boundary extends React.Component {\n'
                     '  constructor(p) { super(p); this.state = { err: null }; }\n'
                     '  static getDerivedStateFromError(err) { return { err }; }\n'
@@ -430,21 +430,26 @@ class PreviewStudioManager:
                 updated = updated.replace("#f4faf6", "#eff6ff").replace("#18352a", "#1e3a8a")
             if wants_dark and not chosen_color:
                 updated = updated.replace("bg-[#f4faf6]", "bg-slate-950").replace("text-[#18352a]", "text-slate-100").replace("bg-white/75", "bg-slate-900/90")
-            if wants_search:
+            if wants_search and "Search campus listings" not in updated:
                 search_jsx = (
-                    '<div className="border-t border-slate-200/70 bg-white/95 px-4 py-2.5">'
-                    '<div className="mx-auto flex max-w-3xl items-center gap-2 rounded-full border border-slate-300 bg-slate-50 px-4 py-2 shadow-sm">'
+                    '<div className="w-full border-b border-slate-200/80 bg-white/95 px-4 py-2.5 shadow-sm">'
+                    '<div className="mx-auto flex max-w-3xl items-center gap-2 rounded-full border border-slate-300 bg-slate-50 px-4 py-2">'
                     '<span className="text-slate-400 text-sm">🔍</span>'
                     '<input type="text" placeholder="Search campus listings, books, electronics..." '
                     'className="w-full bg-transparent text-sm text-slate-800 placeholder-slate-400 focus:outline-none" />'
                     '</div></div>'
                 )
-                if "</nav>" in updated and "Search campus listings" not in updated:
+                if "</nav>" in updated:
                     updated = updated.replace("</nav>", search_jsx + "</nav>", 1)
-                elif "</header>" in updated and "Search campus listings" not in updated:
+                elif "</header>" in updated:
                     updated = updated.replace("</header>", search_jsx + "</header>", 1)
-                elif "min-h-screen" in updated and "Search campus listings" not in updated:
-                    updated = re.sub(r'(<div className="min-h-screen[^"]*">)', r'\1' + search_jsx, updated, count=1)
+                elif tf.name.lower().startswith(("navbar", "header")) and "return (" in updated:
+                    # Insert right before the final closing tag of Navbar/Header component
+                    idx = updated.rfind("</div>")
+                    if idx != -1:
+                        updated = updated[:idx] + search_jsx + updated[idx:]
+                elif "min-h-screen" in updated:
+                    updated = re.sub(r'(<div[^>]*min-h-screen[^>]*>)', r'\1' + search_jsx, updated, count=1)
             if wants_banner:
                 banner_jsx = (
                     '<div className="w-full bg-slate-900 text-white text-xs font-medium py-2 px-4 text-center">'
@@ -537,7 +542,14 @@ class PreviewStudioManager:
         )
 
         # Self-heal if LLM JSX edit broke esbuild (fell back to ui_blueprint while source was react_live)
-        if session.get("site_kind") == "react_live" and site_info["kind"] != "react_live":
+        app_missing_def = False
+        for app_cand in ["client/src/App.jsx", "client/src/App.tsx", "src/App.jsx", "src/App.tsx"]:
+            ap = after_repo / app_cand
+            if ap.exists():
+                ac = ap.read_text(encoding="utf-8", errors="ignore")
+                if not re.search(r'\b(?:function|const|class)\s+App\b', ac):
+                    app_missing_def = True
+        if session.get("site_kind") == "react_live" and (site_info["kind"] != "react_live" or app_missing_def):
             shutil.rmtree(after_repo)
             shutil.copytree(source_repo, after_repo, symlinks=True)
             diff_chunks = []

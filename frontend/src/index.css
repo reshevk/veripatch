@@ -120,3 +120,89 @@
   background: var(--ember-border);
   border-radius: 9999px;
 }
+
+
+/* ── Vault Monochrome Swiss-Grid Theme Override for #workspace ── */
+#workspace {
+  --ember-bg: #f4f4f5;
+  --ember-surface: #ffffff;
+  --ember-surface-raised: #f4f4f5;
+  --ember-border: rgba(11, 11, 12, 0.16);
+  --ember-primary: #0b0b0c;
+  --ember-accent: #0b0b0c;
+  --ember-text-primary: #0b0b0c;
+  --ember-text-secondary: #5e5e66;
+  --ember-neutral: #5e5e66;
+  --ember-success: #15803d;
+  --ember-warning: #b45309;
+  --ember-error: #b91c1c;
+  background-color: #f4f4f5;
+  color: #0b0b0c;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Helvetica Neue", Arial, sans-serif;
+}
+
+#workspace .ember-card {
+  background-color: #ffffff !important;
+  border: 1px solid #0b0b0c !important;
+  border-radius: 0px !important;
+  box-shadow: 6px 6px 0 0 rgba(11, 11, 12, 0.08) !important;
+}
+
+#workspace .ember-input,
+#workspace textarea,
+#workspace select {
+  background-color: #ffffff !important;
+  border: 1px solid rgba(11, 11, 12, 0.25) !important;
+  border-radius: 0px !important;
+  color: #0b0b0c !important;
+}
+
+#workspace .ember-input:focus,
+#workspace textarea:focus,
+#workspace select:focus {
+  outline: none !important;
+  border-color: #0b0b0c !important;
+  box-shadow: 0 0 0 1px #0b0b0c !important;
+}
+
+#workspace .ember-btn-primary {
+  background-color: #0b0b0c !important;
+  color: #ffffff !important;
+  border: 1px solid #0b0b0c !important;
+  border-radius: 0px !important;
+  font-weight: 500 !important;
+}
+
+#workspace .ember-btn-primary:hover:not(:disabled) {
+  background-color: #1c1c1f !important;
+}
+
+#workspace .ember-btn-secondary {
+  background-color: #ffffff !important;
+  color: #0b0b0c !important;
+  border: 1px solid rgba(11, 11, 12, 0.25) !important;
+  border-radius: 0px !important;
+}
+
+#workspace .ember-btn-secondary:hover {
+  border-color: #0b0b0c !important;
+  background-color: #f4f4f5 !important;
+}
+
+#workspace aside {
+  background-color: #ffffff !important;
+  border-right: 1px solid #0b0b0c !important;
+}
+
+#workspace .font-display,
+#workspace h1,
+#workspace h2 {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif !important;
+  letter-spacing: -0.035em !important;
+  font-weight: 600 !important;
+}
+
+#workspace button[style*="9999px"] {
+  border-radius: 0px !important;
+  border: 1px solid rgba(11, 11, 12, 0.22) !important;
+}

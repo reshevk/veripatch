@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { VoiceCommandInput } from "./components/VoiceCommandInput";
 import { PreviewStudio } from "./components/PreviewStudio";
+import { VaultShowcase } from "./components/VaultShowcase";
 
 interface SymbolItem {
   name: string;
@@ -251,7 +252,9 @@ export default function App() {
     : null;
 
   return (
-    <div className="flex min-h-screen">
+    <div className="min-h-screen">
+      <VaultShowcase onLaunchMode={(mode) => setStudioMode(mode)} />
+      <div id="workspace" className="flex min-h-screen">
       {/* 256px Left Sidebar Navigation */}
       <aside
         className="hidden w-[256px] shrink-0 flex-col justify-between p-4 lg:flex"
@@ -1162,6 +1165,7 @@ export default function App() {
           )}
         </div>
       </main>
+      </div>
     </div>
   );
 }
