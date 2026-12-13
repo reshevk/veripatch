@@ -210,6 +210,26 @@ class PreviewStudioManager:
 
         return all_ok, "\n".join(logs) if logs else "Static & AST checks passed."
 
+
+    def _extract_symbols(self, repo_path: Path) -> List[Dict[str, Any]]:
+        indexer = ASTIndexer(str(repo_path))
+        method = getattr(indexer, "build_index", None) or getattr(indexer, "index_repository", None) or getattr(indexer, "index", None)
+        raw = method() if callable(method) else []
+        if isinstance(raw, str):
+            return [
+                {"name": line.strip(), "kind": "symbol", "file_path": "", "start_line": 0, "end_line": 0, "signature": line.strip()}
+                for line in raw.splitlines() if line.strip()
+            ]
+        out: List[Dict[str, Any]] = []
+        for s in raw or []:
+            if hasattr(s, "model_dump"):
+                out.append(s.model_dump())
+            elif isinstance(s, dict):
+                out.append(s)
+            else:
+                out.append({"name": str(s), "kind": "symbol", "file_path": "", "start_line": 0, "end_line": 0, "signature": str(s)})
+        return out
+
     def load_repository(self, repo_url: str, base_branch: str = "main") -> Dict[str, Any]:
         clean_url = self._normalize_repo_url(repo_url)
         session_id = uuid.uuid4().hex[:10]
@@ -220,8 +240,7 @@ class PreviewStudioManager:
 
         Repo.clone_from(clean_url, str(before_repo), branch=base_branch, depth=1)
 
-        indexer = ASTIndexer(str(before_repo))
-        symbols = [s.model_dump() for s in indexer.detect_language()]
+        symbols = self._extract_symbols(before_repo)
         site_info = self._detect_and_prepare_site(
             before_repo, before_site, symbols, clean_url, "BEFORE"
         )
@@ -308,8 +327,7 @@ class PreviewStudioManager:
             if diff_lines:
                 diff_chunks.append("".join(diff_lines))
 
-        indexer = ASTIndexer(str(after_repo))
-        after_symbols = [s.model_dump() for s in indexer.detect_language()]
+        after_symbols = self._extract_symbols(after_repo)
         site_info = self._detect_and_prepare_site(
             after_repo, after_site, after_symbols, session["repo_url"], "AFTER WHAT-IF"
         )
