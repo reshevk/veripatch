@@ -85,6 +85,6 @@ from fastapi.staticfiles import StaticFiles as _StaticFiles
 
 app.mount("/preview-site", _StaticFiles(directory=str(preview_studio.base_dir), html=True), name="preview_site")
 
-_dist_dir = (_Path(__file__).resolve().parent.parent / "frontend" / "dist")
+_dist_dir = _Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if _dist_dir.exists():
     app.mount("/", _StaticFiles(directory=str(_dist_dir), html=True), name="frontend")
