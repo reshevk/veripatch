@@ -35,7 +35,7 @@ class PreviewStudioManager:
             clean = f"https://{clean.lstrip('/')}"
         return clean
 
-    def _collect_repo_files(self, root: Path, max_chars: int = 45000) -> Tuple[List[str], str]:
+    def _collect_repo_files(self, root: Path, max_chars: int = 22000) -> Tuple[List[str], str]:
         file_list: List[str] = []
         chunks: List[str] = []
         total = 0
@@ -78,7 +78,7 @@ class PreviewStudioManager:
 
         if target_node_dir is not None:
             build_res = subprocess.run(
-                "npm install --no-audit --no-fund --silent && npx vite build --base=./ || npm run build",
+                "( [ -d node_modules ] || npm install --no-audit --no-fund --prefer-offline --silent ) && (npx vite build --base=./ || npm run build)",
                 cwd=str(target_node_dir),
                 shell=True,
                 capture_output=True,
