@@ -468,7 +468,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
 
       {/* Step 4: Live Side-by-Side Before / After Preview Iframes */}
       {loaded && (
-        <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className={`grid grid-cols-1 gap-6 ${simResult ? "lg:grid-cols-2" : ""}`}>
           <div className="ember-card overflow-hidden">
             <div
               className="flex items-center justify-between px-4 py-2.5"

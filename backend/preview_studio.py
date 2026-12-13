@@ -71,39 +71,95 @@ class PreviewStudioManager:
             shutil.rmtree(serve_dir)
         serve_dir.mkdir(parents=True, exist_ok=True)
 
-        # Case 1: Node / Vite / React frontend repo
-        pkg_json = repo_dir / "package.json"
-        frontend_pkg = repo_dir / "frontend" / "package.json"
-        target_node_dir = repo_dir if pkg_json.exists() else (repo_dir / "frontend" if frontend_pkg.exists() else None)
-
-        if target_node_dir is not None:
-            build_res = subprocess.run(
-                "( [ -d node_modules ] || npm install --no-audit --no-fund --prefer-offline --silent ) && (npx vite build --base=./ || npm run build)",
-                cwd=str(target_node_dir),
-                shell=True,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            dist_dir = target_node_dir / "dist"
-            build_dir = target_node_dir / "build"
-            built = dist_dir if dist_dir.exists() else (build_dir if build_dir.exists() else None)
-            if built is not None:
-                shutil.copytree(built, serve_dir, dirs_exist_ok=True)
-                # Ensure relative asset paths work under /preview-site/<id>/<slot>/
+        # Case 1: Pre-built dist/ or build/ folder already committed in repo
+        for built_candidate in [
+            repo_dir / "dist",
+            repo_dir / "build",
+            repo_dir / "client" / "dist",
+            repo_dir / "frontend" / "dist",
+            repo_dir / "web" / "dist",
+        ]:
+            if built_candidate.exists() and (built_candidate / "index.html").exists():
+                shutil.copytree(built_candidate, serve_dir, dirs_exist_ok=True)
                 idx = serve_dir / "index.html"
-                if idx.exists():
-                    html = idx.read_text(encoding="utf-8", errors="ignore")
-                    html = html.replace('src="/', 'src="./').replace('href="/', 'href="./')
-                    idx.write_text(html, encoding="utf-8")
-                return {
-                    "kind": "web_build",
-                    "build_ok": build_res.returncode == 0,
-                    "build_log": (build_res.stdout + "\n" + build_res.stderr)[-1500:].strip(),
-                }
+                html = idx.read_text(encoding="utf-8", errors="ignore")
+                html = html.replace('src="/', 'src="./').replace('href="/', 'href="./')
+                idx.write_text(html, encoding="utf-8")
+                return {"kind": "prebuilt_web", "build_ok": True, "build_log": "Pre-built web bundle ready"}
 
-        # Case 2: Static HTML repo (index.html in root or public/)
-        for candidate in [repo_dir, repo_dir / "public", repo_dir / "src", repo_dir / "templates"]:
+        # Case 2: React / Vite / JSX / TSX repo (root, client/, frontend/, web/, app/, ui/, or any non-server subdir)
+        pkg_dir = None
+        for cand in [repo_dir, repo_dir / "client", repo_dir / "frontend", repo_dir / "web", repo_dir / "app", repo_dir / "ui"]:
+            if (cand / "package.json").exists() and ((cand / "src").exists() or (cand / "index.html").exists()):
+                pkg_dir = cand
+                break
+        if pkg_dir is None:
+            for sub in sorted(repo_dir.iterdir()):
+                if sub.is_dir() and sub.name not in SKIP_DIRS and sub.name not in {"server", "backend", "api"} and (sub / "src").exists():
+                    pkg_dir = sub
+                    break
+
+        src_dir = (pkg_dir / "src") if pkg_dir and (pkg_dir / "src").exists() else (repo_dir / "src" if (repo_dir / "src").exists() else None)
+        if pkg_dir is not None and src_dir is not None:
+            css_parts = []
+            for css_file in sorted(src_dir.rglob("*.css")):
+                css_parts.append(css_file.read_text(encoding="utf-8", errors="ignore"))
+
+            jsx_files = sorted(
+                list(src_dir.rglob("*.tsx")) + list(src_dir.rglob("*.jsx")),
+                key=lambda x: (0 if x.name.startswith("App.") else 1, len(str(x)))
+            )
+            app_source = ""
+            app_name = "App"
+            for jf in jsx_files:
+                code = jf.read_text(encoding="utf-8", errors="ignore")
+                if "export default" in code or "function App" in code or "const App" in code:
+                    app_source = code
+                    app_name = jf.stem
+                    break
+
+            if app_source:
+                cleaned_lines = []
+                for line in app_source.splitlines():
+                    s = line.strip()
+                    if s.startswith("import "):
+                        continue
+                    line = line.replace("export default function ", "function ")
+                    line = line.replace("export default ", "const __DefaultExport = ")
+                    line = line.replace("export function ", "function ")
+                    line = line.replace("export const ", "const ")
+                    cleaned_lines.append(line)
+                cleaned_code = "\n".join(cleaned_lines)
+
+                live_html = f"""<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{repo_url} ({label})</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>{''.join(css_parts)}</style>
+</head>
+<body class="bg-stone-950 text-stone-100">
+  <div id="root"></div>
+  <script type="text/babel" data-presets="react,typescript">
+    const {{ useState, useEffect, useRef, useMemo }} = React;
+    {cleaned_code}
+    const RootComp = typeof {app_name} !== "undefined" ? {app_name} : (typeof __DefaultExport !== "undefined" ? __DefaultExport : null);
+    if (RootComp) {{
+      ReactDOM.createRoot(document.getElementById("root")).render(<RootComp />);
+    }}
+  </script>
+</body>
+</html>"""
+                (serve_dir / "index.html").write_text(live_html, encoding="utf-8")
+                return {"kind": "react_live", "build_ok": True, "build_log": f"Instant React live preview ({app_name})"}
+
+        # Case 3: Static HTML repo (index.html in root, client/, frontend/, public/, or templates/)
+        for candidate in [repo_dir, repo_dir / "client", repo_dir / "frontend", repo_dir / "public", repo_dir / "templates"]:
             if (candidate / "index.html").exists():
                 for item in candidate.iterdir():
                     if item.name in SKIP_DIRS:
@@ -115,7 +171,7 @@ class PreviewStudioManager:
                         shutil.copy2(item, dest)
                 return {"kind": "static_html", "build_ok": True, "build_log": "Static HTML ready"}
 
-        # Case 3: Python / Backend / Library repo -> render interactive AST & Source Explorer page
+        # Case 4: Backend / Python / Library repo -> interactive AST & Source Explorer page
         cards_html = []
         for sym in symbols[:24]:
             cards_html.append(
@@ -128,9 +184,9 @@ class PreviewStudioManager:
                 </div>"""
             )
         if not cards_html:
-            for p in sorted(repo_dir.rglob("*"))[:20]:
-                if p.is_file() and not any(part in SKIP_DIRS for part in p.parts):
-                    rel = str(p.relative_to(repo_dir))
+            for item in sorted(repo_dir.rglob("*"))[:20]:
+                if item.is_file() and not any(part in SKIP_DIRS for part in item.parts):
+                    rel = str(item.relative_to(repo_dir))
                     cards_html.append(
                         f'<div style="padding:8px 12px;border-bottom:1px solid #292524;font-family:monospace;font-size:13px;color:#e7e5e4;">{rel}</div>'
                     )
