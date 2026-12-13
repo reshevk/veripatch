@@ -21,6 +21,7 @@ import {
   Activity,
 } from "lucide-react";
 import { VoiceCommandInput } from "./components/VoiceCommandInput";
+import { PreviewStudio } from "./components/PreviewStudio";
 
 interface SymbolItem {
   name: string;
@@ -79,6 +80,7 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(false);
   const [navSectionOpen, setNavSectionOpen] = useState(true);
   const [activeNav, setActiveNav] = useState<"studio" | "verification" | "ast">("studio");
+  const [studioMode, setStudioMode] = useState<"bugfix" | "preview">("bugfix");
 
   const [defaultRepo, setDefaultRepo] = useState("");
   const [running, setRunning] = useState(false);
@@ -438,6 +440,46 @@ export default function App() {
             </div>
           </header>
 
+          {/* Top Mode Switcher: Bug Reproduce & Patch vs. Live Preview & What-If Studio */}
+          <div className="mb-5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setStudioMode("bugfix")}
+              style={{
+                borderRadius: "9999px",
+                padding: "7px 16px",
+                backgroundColor: studioMode === "bugfix" ? "var(--ember-primary)" : "var(--ember-surface)",
+                color: studioMode === "bugfix" ? "#FAFAF9" : "var(--ember-text-secondary)",
+                border: "1px solid var(--ember-border)",
+              }}
+              className="text-[13px] font-semibold transition"
+            >
+              Bug Reproduce &amp; Patch (FAIL → PASS)
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioMode("preview")}
+              style={{
+                borderRadius: "9999px",
+                padding: "7px 16px",
+                backgroundColor: studioMode === "preview" ? "var(--ember-primary)" : "var(--ember-surface)",
+                color: studioMode === "preview" ? "#FAFAF9" : "var(--ember-text-secondary)",
+                border: "1px solid var(--ember-border)",
+              }}
+              className="text-[13px] font-semibold transition"
+            >
+              Live Repo Preview &amp; What-If Simulator
+            </button>
+          </div>
+
+          {studioMode === "preview" ? (
+            <PreviewStudio
+              apiBase={API_BASE}
+              repoUrl={defaultRepo}
+              onRepoUrlChange={setDefaultRepo}
+            />
+          ) : (
+            <>
           {/* Voice Brief Studio */}
           <VoiceCommandInput
             repoUrl={defaultRepo}
@@ -1116,6 +1158,8 @@ export default function App() {
               </div>
             </div>
           </section>
+            </>
+          )}
         </div>
       </main>
     </div>

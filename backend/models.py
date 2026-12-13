@@ -69,3 +69,29 @@ class PipelineEvent(BaseModel):
     diff: Optional[str] = None
     pr_url: Optional[str] = None
     meta: Optional[dict] = None
+
+
+class PreviewLoadRequest(BaseModel):
+    repo_url: str = Field(..., description="GitHub repository URL")
+    base_branch: str = Field(default="main")
+
+
+class PreviewSimulateRequest(BaseModel):
+    session_id: str
+    instruction: str = Field(..., description="Natural-language UI or code change request")
+
+
+class PreviewPushRequest(BaseModel):
+    session_id: str
+    push_mode: Literal["branch_pr", "main"] = Field(default="branch_pr")
+    github_token: Optional[str] = Field(default=None)
+
+
+class WhatIfPatchPlan(BaseModel):
+    patches: List[FilePatch]
+    commit_message: str
+    pr_title: str
+    pr_body: str
+    verdict: Literal["SAFE", "WARNING", "BREAKING"]
+    summary: str
+    risk_notes: List[str]

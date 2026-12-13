@@ -1,11 +1,12 @@
 import json
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
-from models import PatchRequest, VoiceBriefRequest, PipelineEvent
+from models import PatchRequest, VoiceBriefRequest, PipelineEvent, PreviewLoadRequest, PreviewSimulateRequest, PreviewPushRequest
 from agent_pipeline import VeriPatchOrchestrator
+from preview_studio import PreviewStudioManager
 
 load_dotenv()
 
@@ -18,6 +19,7 @@ app.add_middleware(
 )
 
 orchestrator = VeriPatchOrchestrator()
+preview_studio = PreviewStudioManager(orchestrator)
 
 
 @app.get("/health")
@@ -51,7 +53,37 @@ async def stream_voice_pipeline(req: VoiceBriefRequest):
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
+
+
+@app.post("/api/preview/load")
+def load_preview_repo(req: PreviewLoadRequest):
+    try:
+        return preview_studio.load_repository(req.repo_url, req.base_branch)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/preview/simulate")
+def simulate_what_if(req: PreviewSimulateRequest):
+    try:
+        return preview_studio.simulate_change(req.session_id, req.instruction)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/preview/push")
+async def push_preview_change(req: PreviewPushRequest):
+    try:
+        return await preview_studio.accept_and_push(
+            req.session_id, req.push_mode, req.github_token or ""
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 from pathlib import Path as _Path
+
+app.mount("/preview-site", _StaticFiles(directory=str(preview_studio.base_dir), html=True), name="preview_site")
+
 from fastapi.staticfiles import StaticFiles as _StaticFiles
 
 _dist_dir = (_Path(__file__).resolve().parent.parent / "frontend" / "dist")
