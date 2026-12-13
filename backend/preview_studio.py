@@ -87,7 +87,7 @@ class PreviewStudioManager:
                 idx.write_text(html, encoding="utf-8")
                 return {"kind": "prebuilt_web", "build_ok": True, "build_log": "Pre-built web bundle ready"}
 
-        # Case 2: React / Vite / JSX / TSX repo (root, client/, frontend/, web/, app/, ui/)
+        # Case 2: React / Vite / JSX / TSX repo -> isolated CommonJS module registry compiled via Babel
         pkg_dir = None
         for cand in [repo_dir, repo_dir / "client", repo_dir / "frontend", repo_dir / "web", repo_dir / "app", repo_dir / "ui"]:
             if (cand / "package.json").exists() and ((cand / "src").exists() or (cand / "index.html").exists()):
@@ -101,70 +101,39 @@ class PreviewStudioManager:
 
         src_dir = (pkg_dir / "src") if pkg_dir and (pkg_dir / "src").exists() else (repo_dir / "src" if (repo_dir / "src").exists() else None)
         if pkg_dir is not None and src_dir is not None:
+            import json as _json
             css_parts = []
             for css_file in sorted(src_dir.rglob("*.css")):
-                css_parts.append(css_file.read_text(encoding="utf-8", errors="ignore"))
+                raw_css = css_file.read_text(encoding="utf-8", errors="ignore")
+                # Strip @import "tailwindcss" or @tailwind directives that break raw <style> tags
+                filtered_css = "\n".join(
+                    l for l in raw_css.splitlines()
+                    if not l.strip().startswith("@import") and not l.strip().startswith("@tailwind")
+                )
+                css_parts.append(filtered_css)
 
             all_js = [
-                f for f in sorted(list(src_dir.rglob("*.tsx")) + list(src_dir.rglob("*.jsx")) + list(src_dir.rglob("*.js")))
+                f for f in sorted(list(src_dir.rglob("*.tsx")) + list(src_dir.rglob("*.jsx")) + list(src_dir.rglob("*.js")) + list(src_dir.rglob("*.ts")))
                 if f.name not in {"main.jsx", "main.tsx", "index.js", "index.tsx", "vite-env.d.ts"}
             ]
-
-            def _priority(f: Path):
-                s = str(f).lower()
-                if f.stem.lower() == "app":
-                    return 90
-                if "context" in s or "hook" in s or "util" in s or "api" in s:
-                    return 10
-                if "component" in s:
-                    return 20
-                if "page" in s:
-                    return 30
-                return 40
-
-            ordered_files = sorted(all_js, key=lambda f: (_priority(f), len(str(f))))
             app_files = [f for f in all_js if f.stem.lower() == "app"]
 
             if app_files:
-                import re as _re
-                seen_top_names = set()
-                bundled_chunks = []
-                for jf in ordered_files[:40]:
-                    raw_code = jf.read_text(encoding="utf-8", errors="ignore")
-                    raw_code = raw_code.replace("import.meta.env", "window.__IMPORT_META_ENV__")
-                    cleaned_lines = []
-                    in_multiline_import = False
-                    for line in raw_code.splitlines():
-                        s = line.strip()
-                        if in_multiline_import:
-                            if ";" in s or " from " in s:
-                                in_multiline_import = False
-                            continue
-                        if s.startswith("import "):
-                            if "{" in s and "}" not in s:
-                                in_multiline_import = True
-                            continue
-                        line = line.replace("export default function ", "function ")
-                        line = line.replace("export default ", "const __Export_" + jf.stem.replace("-", "_") + " = ")
-                        line = line.replace("export function ", "function ")
-                        line = line.replace("export const ", "const ")
-                        line = line.replace("export let ", "let ")
+                modules_map = {}
+                entry_key = None
+                for jf in all_js[:45]:
+                    rel = "/" + str(jf.relative_to(src_dir)).replace("\\", "/")
+                    no_ext = rel.rsplit(".", 1)[0]
+                    code = jf.read_text(encoding="utf-8", errors="ignore")
+                    code = code.replace("import.meta.env", "window.__IMPORT_META_ENV__")
+                    modules_map[rel] = code
+                    modules_map[no_ext] = code
+                    if jf == app_files[0]:
+                        entry_key = no_ext
 
-                        # Deduplicate top-level const/let/function declarations across files so Babel never throws SyntaxError
-                        m_decl = _re.match(r"^(const|let|var|function)\s+([A-Za-z_$][A-Za-z0-9_$]*)", line)
-                        if m_decl:
-                            decl_kind, decl_name = m_decl.group(1), m_decl.group(2)
-                            if decl_name in seen_top_names:
-                                if decl_kind == "function":
-                                    line = line.replace(f"function {decl_name}", f"function __dup_{jf.stem}_{decl_name}", 1)
-                                else:
-                                    line = "// duplicate top-level skipped: " + line
-                            else:
-                                seen_top_names.add(decl_name)
-                        cleaned_lines.append(line)
-                    bundled_chunks.append(f"// --- {jf.name} ---\n" + "\n".join(cleaned_lines))
+                modules_json = _json.dumps(modules_map)
+                entry_json = _json.dumps(entry_key)
 
-                combined_code = "\n\n".join(bundled_chunks)
                 live_html = f"""<!doctype html>
 <html>
 <head>
@@ -172,8 +141,8 @@ class PreviewStudioManager:
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{repo_url} ({label})</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
     body {{ margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #111827; }}
@@ -190,137 +159,140 @@ class PreviewStudioManager:
       const box = document.getElementById("preview-err");
       if (box) {{
         box.style.display = "block";
-        box.textContent = "Preview Runtime Notice: " + msg + (err && err.stack ? "\n" + err.stack : "");
+        box.textContent = "Preview Error: " + msg + (err && err.stack ? "\n" + err.stack : "");
       }}
     }};
-  </script>
-  <script type="text/plain" id="raw-jsx">
-    const {{ useState, useEffect, useRef, useMemo, useCallback, useContext, createContext, Fragment }} = React;
 
-    // Router & navigation shims
-    const BrowserRouter = ({{ children }}) => <div className="min-h-screen">{{children}}</div>;
-    const HashRouter = BrowserRouter;
-    const Routes = ({{ children }}) => {{
-      const arr = React.Children.toArray(children);
-      return arr.length > 0 ? arr[0] : null;
-    }};
-    const Route = ({{ element, children }}) => element || children || null;
-    const Link = ({{ to, children, className, ...rest }}) => (
-      <a href={{"#" + (to || "")}} onClick={{(e) => e.preventDefault()}} className={{className}} {{...rest}}>{{children}}</a>
-    );
-    const NavLink = Link;
-    const Navigate = () => null;
-    const Outlet = () => null;
-    const useNavigate = () => (() => {{}});
-    const useLocation = () => ({{ pathname: "/", search: "", hash: "", state: null }});
-    const useParams = () => ({{ id: "1" }});
-    const useSearchParams = () => [new URLSearchParams(), () => {{}}];
+    (function() {{
+      const rawModules = {modules_json};
+      const entryId = {entry_json};
+      const cache = {{}};
 
-    // Socket.io, Axios & Toast shims so offline preview never hangs on localhost:5001
-    const __mockSocket = {{ on: () => __mockSocket, off: () => __mockSocket, emit: () => __mockSocket, disconnect: () => {{}}, close: () => {{}} }};
-    const io = () => __mockSocket;
-    const __sampleItems = [
-      {{ _id: "1", title: "MacBook Air M2 Sleeve & Stand", price: 1200, category: "Electronics", condition: "Like New", status: "available", images: [], seller: {{ name: "Aarav S.", hostel: "BH-2" }}, description: "Barely used laptop stand and protective sleeve." }},
-      {{ _id: "2", title: "Engineering Mathematics & DSA Textbooks", price: 450, category: "Books", condition: "Good", status: "available", images: [], seller: {{ name: "Priya K.", hostel: "GH-1" }}, description: "Complete semester bundle with clean notes." }},
-      {{ _id: "3", title: "Hero Sprint Campus Cycle", price: 3800, category: "Cycles", condition: "Good", status: "available", images: [], seller: {{ name: "Rohan M.", hostel: "BH-4" }}, description: "Recently serviced, lock included." }},
-      {{ _id: "4", title: "Study Desk Lamp + Extension Board", price: 650, category: "Furniture", condition: "Like New", status: "available", images: [], seller: {{ name: "Neha R.", hostel: "GH-2" }}, description: "Warm/cool brightness modes." }},
-    ];
-    const __noopPromise = () => Promise.resolve({{
-      data: {{
-        items: __sampleItems,
-        listings: __sampleItems,
-        products: __sampleItems,
-        announcements: [{{ _id: "a1", title: "Welcome to UniMart Campus Marketplace", message: "Verified student-to-student listings live.", createdAt: new Date().toISOString() }}],
+      const sampleItems = [
+        {{ _id: "1", title: "MacBook Air M2 Sleeve & Stand", price: 1200, category: "Electronics", condition: "Like New", status: "available", images: ["https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=600"], seller: {{ name: "Aarav S.", hostel: "BH-2", email: "aarav@campus.edu" }}, description: "Barely used laptop stand and protective sleeve." }},
+        {{ _id: "2", title: "Engineering Mathematics & DSA Textbooks", price: 450, category: "Books", condition: "Good", status: "available", images: ["https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600"], seller: {{ name: "Priya K.", hostel: "GH-1", email: "priya@campus.edu" }}, description: "Complete semester bundle with clean notes." }},
+        {{ _id: "3", title: "Hero Sprint Campus Cycle", price: 3800, category: "Cycles", condition: "Good", status: "available", images: ["https://images.unsplash.com/photo-1485965120184-e220f721d03e?w=600"], seller: {{ name: "Rohan M.", hostel: "BH-4", email: "rohan@campus.edu" }}, description: "Recently serviced, lock included." }},
+        {{ _id: "4", title: "Study Desk Lamp + Extension Board", price: 650, category: "Furniture", condition: "Like New", status: "available", images: ["https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=600"], seller: {{ name: "Neha R.", hostel: "GH-2", email: "neha@campus.edu" }}, description: "Warm/cool brightness modes." }},
+      ];
+
+      const mockPayload = {{
+        items: sampleItems,
+        listings: sampleItems,
+        products: sampleItems,
+        wishlist: [sampleItems[0]],
+        announcements: [{{ _id: "a1", title: "Welcome to UniMart", message: "Campus marketplace live preview", createdAt: new Date().toISOString() }}],
         unreadCount: 1,
         user: null,
-        data: __sampleItems,
-      }}
-    }});
-    const axios = Object.assign(__noopPromise, {{
-      get: __noopPromise,
-      post: __noopPromise,
-      put: __noopPromise,
-      delete: __noopPromise,
-      patch: __noopPromise,
-      create: () => axios,
-      interceptors: {{ request: {{ use: () => {{}} }}, response: {{ use: () => {{}} }} }},
-    }});
-    const toast = Object.assign(() => {{}}, {{ success: () => {{}}, error: () => {{}}, info: () => {{}}, loading: () => {{}} }});
-    const Toaster = () => null;
+        data: sampleItems,
+      }};
 
-    {combined_code}
+      const noopPromise = () => Promise.resolve({{ data: mockPayload }});
+      const mockAxios = Object.assign(noopPromise, {{
+        get: noopPromise,
+        post: noopPromise,
+        put: noopPromise,
+        delete: noopPromise,
+        patch: noopPromise,
+        create: () => mockAxios,
+        interceptors: {{ request: {{ use: () => {{}} }}, response: {{ use: () => {{}} }} }},
+      }});
 
-    // Override axios.create if api.js replaced API with a real axios instance pointing to localhost:5001
-    if (typeof API !== "undefined" && API && typeof API.get === "function") {{
-      API.get = __noopPromise;
-      API.post = __noopPromise;
-      API.put = __noopPromise;
-      API.delete = __noopPromise;
-      API.patch = __noopPromise;
-    }}
-
-    class __PreviewErrorBoundary extends React.Component {{
-      constructor(props) {{ super(props); this.state = {{ err: null }}; }}
-      static getDerivedStateFromError(err) {{ return {{ err }}; }}
-      render() {{
-        if (this.state.err) {{
-          return (
-            <div style={{{{ padding: "16px", margin: "16px", borderRadius: "8px", background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca", fontFamily: "monospace", fontSize: "12px", whiteSpace: "pre-wrap" }}}}>
-              Component Render Notice: {{String(this.state.err && this.state.err.message || this.state.err)}}
-            </div>
-          );
+      const iconProxy = new Proxy({{}}, {{
+        get: (_, prop) => {{
+          if (prop === "__esModule") return true;
+          if (prop === "default") return iconProxy;
+          return function IconStub(props) {{
+            return React.createElement("span", {{
+              className: (props && props.className) || "inline-block w-4 h-4",
+              style: {{ display: "inline-block", width: "1em", height: "1em", border: "1.5px solid currentColor", borderRadius: "3px", opacity: 0.7 }}
+            }});
+          }};
         }}
-        return this.props.children;
-      }}
-    }}
+      }});
 
-    const RootComp = typeof App !== "undefined" ? App : (typeof __Export_App !== "undefined" ? __Export_App : null);
-    if (RootComp) {{
-      let tree = <RootComp />;
-      if (typeof CartProvider !== "undefined") tree = <CartProvider>{{tree}}</CartProvider>;
-      if (typeof AuthProvider !== "undefined") tree = <AuthProvider>{{tree}}</AuthProvider>;
-      if (typeof ThemeProvider !== "undefined") tree = <ThemeProvider>{{tree}}</ThemeProvider>;
-      ReactDOM.createRoot(document.getElementById("root")).render(
-        <__PreviewErrorBoundary>{{tree}}</__PreviewErrorBoundary>
-      );
-    }} else {{
-      document.getElementById("root").innerHTML = '<div style="padding:24px;color:#374151;">No root App component found in src/.</div>';
-    }}
-  </script>
-  <script>
-    (function bootPreview() {{
-      const raw = document.getElementById("raw-jsx").textContent;
-      function tryRun(extraShims) {{
-        const fullSrc = extraShims + "\n" + raw;
-        const compiled = Babel.transform(fullSrc, {{ presets: ["react", "typescript"], filename: "PreviewApp.tsx" }}).code;
-        (0, eval)(compiled);
-      }}
-      let shims = "";
-      for (let attempt = 0; attempt < 40; attempt++) {{
-        try {{
-          tryRun(shims);
-          return;
-        }} catch (err) {{
-          const m = String(err && err.message || err).match(/([A-Za-z_$][A-Za-z0-9_$]*) is not defined/);
-          if (m && m[1]) {{
-            const sym = m[1];
-            shims += `const ${{sym}} = (props) => React.createElement("span", {{ className: (props && props.className) || "inline-block w-4 h-4", style: {{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "1em", height: "1em", border: "1.5px solid currentColor", borderRadius: "3px", fontSize: "10px", opacity: 0.75 }} }});\n`;
-            continue;
-          }}
-          const box = document.getElementById("preview-err");
-          box.style.display = "block";
-          box.textContent = "Preview Compile/Runtime Notice:\n" + (err && err.stack ? err.stack : String(err));
-          return;
+      const routerShim = {{
+        __esModule: true,
+        BrowserRouter: ({{ children }}) => React.createElement("div", {{ className: "min-h-screen" }}, children),
+        HashRouter: ({{ children }}) => React.createElement("div", {{ className: "min-h-screen" }}, children),
+        Routes: ({{ children }}) => {{
+          const arr = React.Children.toArray(children);
+          return arr.length > 0 ? arr[0] : null;
+        }},
+        Route: ({{ element, children }}) => element || children || null,
+        Link: ({{ to, children, className, ...rest }}) => React.createElement("a", {{ href: "#" + (to || ""), onClick: (e) => e.preventDefault(), className, ...rest }}, children),
+        NavLink: ({{ to, children, className, ...rest }}) => React.createElement("a", {{ href: "#" + (to || ""), onClick: (e) => e.preventDefault(), className, ...rest }}, children),
+        Navigate: () => null,
+        Outlet: () => null,
+        useNavigate: () => (() => {{}}),
+        useLocation: () => ({{ pathname: "/", search: "", hash: "", state: null }}),
+        useParams: () => ({{ id: "1" }}),
+        useSearchParams: () => [new URLSearchParams(), () => {{}}],
+      }};
+
+      const socketShim = {{
+        __esModule: true,
+        io: () => ({{ on: function() {{ return this; }}, off: function() {{ return this; }}, emit: function() {{ return this; }}, disconnect: () => {{}}, close: () => {{}} }}),
+        default: () => ({{ on: function() {{ return this; }}, off: function() {{ return this; }}, emit: function() {{ return this; }}, disconnect: () => {{}}, close: () => {{}} }}),
+      }};
+
+      function resolvePath(fromFile, reqPath) {{
+        if (!reqPath.startsWith(".")) return reqPath;
+        const baseParts = fromFile.split("/").slice(0, -1);
+        for (const seg of reqPath.split("/")) {{
+          if (!seg || seg === ".") continue;
+          if (seg === "..") baseParts.pop();
+          else baseParts.push(seg);
         }}
+        return "/" + baseParts.join("/");
+      }}
+
+      function customRequire(fromFile, reqPath) {{
+        if (reqPath === "react") return React;
+        if (reqPath === "react-dom" || reqPath === "react-dom/client") return ReactDOM;
+        if (reqPath === "react-router-dom") return routerShim;
+        if (reqPath === "axios") return Object.assign(mockAxios, {{ default: mockAxios, __esModule: true }});
+        if (reqPath === "socket.io-client") return socketShim;
+        if (reqPath.endsWith(".css") || reqPath.endsWith(".svg") || reqPath.endsWith(".png") || reqPath.endsWith(".jpg")) return {{}};
+        if (!reqPath.startsWith(".")) return iconProxy;
+
+        const target = resolvePath(fromFile, reqPath);
+        if (cache[target]) return cache[target].exports;
+        const src = rawModules[target] || rawModules[target + "/index"];
+        if (!src) return iconProxy;
+
+        const mod = {{ exports: {{}} }};
+        cache[target] = mod;
+        const transformed = Babel.transform(src, {{
+          presets: ["react", "typescript"],
+          plugins: ["transform-modules-commonjs"],
+          filename: target + ".tsx",
+        }}).code;
+        const fn = new Function("require", "module", "exports", "React", transformed);
+        fn((dep) => customRequire(target, dep), mod, mod.exports, React);
+        return mod.exports;
+      }}
+
+      try {{
+        if (typeof Babel === "undefined" || typeof React === "undefined") {{
+          throw new Error("CDN scripts (React/Babel) blocked by browser shield or offline network.");
+        }}
+        const appMod = customRequire("/main.jsx", "." + entryId);
+        const RootComp = appMod.default || appMod.App;
+        if (!RootComp) throw new Error("App component did not export default.");
+        ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(RootComp));
+      }} catch (err) {{
+        const box = document.getElementById("preview-err");
+        box.style.display = "block";
+        box.textContent = "Preview Error:\n" + (err && err.stack ? err.stack : String(err));
       }}
     }})();
   </script>
 </body>
 </html>"""
                 (serve_dir / "index.html").write_text(live_html, encoding="utf-8")
-                return {"kind": "react_live", "build_ok": True, "build_log": "Instant React live preview ready"}
+                return {"kind": "react_live", "build_ok": True, "build_log": "Instant isolated CommonJS React preview ready"}
 
-        # Case 3: Static HTML repo (index.html in root, client/, frontend/, public/, or templates/)
+        # Case 3: Static HTML repo
         for candidate in [repo_dir, repo_dir / "client", repo_dir / "frontend", repo_dir / "public", repo_dir / "templates"]:
             if (candidate / "index.html").exists():
                 for item in candidate.iterdir():
@@ -345,14 +317,6 @@ class PreviewStudioManager:
                     <pre style="margin:0;font-size:12px;color:#e7e5e4;overflow-x:auto;">{sym['signature']}</pre>
                 </div>"""
             )
-        if not cards_html:
-            for item in sorted(repo_dir.rglob("*"))[:20]:
-                if item.is_file() and not any(part in SKIP_DIRS for part in item.parts):
-                    rel = str(item.relative_to(repo_dir))
-                    cards_html.append(
-                        f'<div style="padding:8px 12px;border-bottom:1px solid #292524;font-family:monospace;font-size:13px;color:#e7e5e4;">{rel}</div>'
-                    )
-
         fallback_html = f"""<!doctype html>
 <html>
 <head><meta charset="utf-8"><title>{repo_url}</title></head>
