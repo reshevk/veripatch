@@ -41,7 +41,7 @@ class ReproTestPlan(BaseModel):
 
 class FilePatch(BaseModel):
     target_file: str
-    updated_file_content: str
+    updated_file_content: str = ""
 
 
 class FixPatchPlan(BaseModel):
