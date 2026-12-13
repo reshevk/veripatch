@@ -197,18 +197,26 @@ class PreviewStudioManager:
         interceptors: {{ request: {{ use: () => {{}} }}, response: {{ use: () => {{}} }} }},
       }});
 
-      const iconProxy = new Proxy({{}}, {{
-        get: (_, prop) => {{
-          if (prop === "__esModule") return true;
-          if (prop === "default") return iconProxy;
-          return function IconStub(props) {{
-            return React.createElement("span", {{
-              className: (props && props.className) || "inline-block w-4 h-4",
-              style: {{ display: "inline-block", width: "1em", height: "1em", border: "1.5px solid currentColor", borderRadius: "3px", opacity: 0.7 }}
-            }});
-          }};
-        }}
-      }});
+      function makeRecursiveStub(name) {{
+        const stub = function(props) {{
+          if (props && props.children) {{
+            return React.createElement("div", {{ className: props.className || "" }}, props.children);
+          }}
+          return React.createElement("span", {{
+            className: (props && props.className) || "inline-block w-4 h-4",
+            style: {{ display: "inline-block", width: "1em", height: "1em", border: "1.5px solid currentColor", borderRadius: "3px", opacity: 0.7 }}
+          }});
+        }};
+        return new Proxy(stub, {{
+          get: (target, prop) => {{
+            if (prop === "__esModule") return true;
+            if (prop === "default") return makeRecursiveStub("default");
+            if (prop in target) return target[prop];
+            return makeRecursiveStub(String(prop));
+          }}
+        }});
+      }}
+      const iconProxy = makeRecursiveStub("root");
 
       const routerShim = {{
         __esModule: true,
@@ -277,9 +285,23 @@ class PreviewStudioManager:
           throw new Error("CDN scripts (React/Babel) blocked by browser shield or offline network.");
         }}
         const appMod = customRequire("/main.jsx", "." + entryId);
+        class PreviewBoundary extends React.Component {{
+          constructor(props) {{ super(props); this.state = {{ err: null }}; }}
+          static getDerivedStateFromError(err) {{ return {{ err }}; }}
+          render() {{
+            if (this.state.err) {{
+              return React.createElement("div", {{
+                style: {{ padding: "16px", margin: "16px", borderRadius: "8px", background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca", fontFamily: "monospace", fontSize: "12px", whiteSpace: "pre-wrap" }}
+              }}, "Component Render Error: " + String(this.state.err && this.state.err.message || this.state.err));
+            }}
+            return this.props.children;
+          }}
+        }}
         const RootComp = appMod.default || appMod.App;
         if (!RootComp) throw new Error("App component did not export default.");
-        ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(RootComp));
+        ReactDOM.createRoot(document.getElementById("root")).render(
+          React.createElement(PreviewBoundary, null, React.createElement(RootComp))
+        );
       }} catch (err) {{
         const box = document.getElementById("preview-err");
         box.style.display = "block";
