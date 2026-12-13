@@ -59,6 +59,12 @@ const WHAT_IF_PRESETS = [
 ];
 
 export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
+  const cleanApiBase = (
+    apiBase ||
+    (typeof window !== "undefined" && !["localhost", "127.0.0.1"].includes(window.location.hostname)
+      ? "https://veripatch.onrender.com"
+      : "http://127.0.0.1:8000")
+  ).replace(/\/+$/, "");
   const [branch, setBranch] = useState("main");
   const [loadingRepo, setLoadingRepo] = useState(false);
   const [simulating, setSimulating] = useState(false);
@@ -81,7 +87,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
     setPushSuccess(null);
 
     try {
-      const res = await fetch(`${apiBase}/api/preview/load`, {
+      const res = await fetch(`${cleanApiBase}/api/preview/load`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ repo_url: repoUrl.trim(), base_branch: branch || "main" }),
@@ -103,7 +109,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
     setPushSuccess(null);
 
     try {
-      const res = await fetch(`${apiBase}/api/preview/simulate`, {
+      const res = await fetch(`${cleanApiBase}/api/preview/simulate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -127,7 +133,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`${apiBase}/api/preview/push`, {
+      const res = await fetch(`${cleanApiBase}/api/preview/push`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -147,7 +153,7 @@ export function PreviewStudio({ apiBase, repoUrl, onRepoUrlChange }: Props) {
   };
 
   const resolvePreviewSrc = (relUrl: string) =>
-    relUrl.startsWith("http") ? relUrl : `${apiBase}${relUrl}`;
+    relUrl.startsWith("http") ? relUrl : `${cleanApiBase}${relUrl}`;
 
   return (
     <div className="space-y-6">
